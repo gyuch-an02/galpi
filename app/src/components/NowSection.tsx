@@ -6,6 +6,7 @@ import { isReadable, type PaperIndex } from "../paper";
 import type { Analysis, SectionExplain } from "../types";
 import { GMark, IconButton } from "../ui";
 import type { CiteMark } from "./Desk";
+import { Cited } from "./Cited";
 
 type Got = { state: "loading" } | { state: "done"; data: SectionExplain } | { state: "error"; error: string };
 
@@ -96,6 +97,7 @@ export function NowSection(props: {
   if (!sec) return null;
   const summary = props.analysis?.sections.find((x) => x.id === shown)?.summary;
   const g = got.get(shown);
+  const cite = { numbers: new Map<string, number>(), exists: (id: string) => idx.byId.has(id), onHover: props.onCiteHover, onJump: props.onCiteClick };
   const fold = (v: boolean) => {
     setFolded(v);
     try {
@@ -126,7 +128,11 @@ export function NowSection(props: {
       <p className="now-title">{sec.title}</p>
       {!folded && (
         <>
-          {summary && <p>{summary}</p>}
+          {summary && (
+            <p>
+              <Cited text={summary} cite={cite} />
+            </p>
+          )}
           {!props.loggedIn || !explainable(idx, shown) ? null : !g || g.state === "loading" ? (
             <p className="muted">이 절을 풀어 보는 중이에요</p>
           ) : g.state === "error" ? (
@@ -141,7 +147,9 @@ export function NowSection(props: {
               {g.data.role && (
                 <div className="now-part">
                   <h4>이 절이 하는 일</h4>
-                  <p>{g.data.role}</p>
+                  <p>
+                    <Cited text={g.data.role} cite={cite} />
+                  </p>
                 </div>
               )}
               {g.data.points.length > 0 && (
@@ -159,10 +167,12 @@ export function NowSection(props: {
                             onBlur={() => props.onCiteHover(null)}
                             onClick={() => props.onCiteClick(pt.ids[0])}
                           >
-                            {pt.text}
+                            {pt.text.replace(/\s*[[(]?\s*\bs\d{4}\b(?:\s*[,;]\s*\bs\d{4}\b)*\s*[\])]?/g, "")}
                           </button>
                         ) : (
-                          <span>{pt.text}</span>
+                          <span>
+                            <Cited text={pt.text} cite={cite} />
+                          </span>
                         )}
                       </li>
                     ))}
@@ -172,7 +182,9 @@ export function NowSection(props: {
               {g.data.watch && (
                 <div className="now-part">
                   <h4>눈여겨볼 곳</h4>
-                  <p>{g.data.watch}</p>
+                  <p>
+                    <Cited text={g.data.watch} cite={cite} />
+                  </p>
                 </div>
               )}
             </>

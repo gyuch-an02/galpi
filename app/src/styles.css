@@ -4331,3 +4331,57 @@ input::placeholder {
 .now-points button:focus-visible {
   background: var(--card);
 }
+
+/* pop-ups move by their header and resize from the lower-right corner */
+.movable {
+  cursor: grab;
+  user-select: none;
+}
+body.dragging,
+body.dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+.pop-grip {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0.55;
+  background:
+    linear-gradient(135deg, transparent 0 55%, var(--ink3) 55% 62%, transparent 62% 72%, var(--ink3) 72% 79%, transparent 79%) no-repeat;
+  border-bottom-right-radius: 12px;
+}
+.pop-grip:hover {
+  opacity: 1;
+}
+.pcard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.pcard .text {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.term-pop {
+  display: flex;
+  flex-direction: column;
+}
+.term-pop p {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ref-pop .ref-why {
+  flex: none;
+}
+.term-pop,
+.pcard,
+.ref-pop {
+  position: absolute;
+}

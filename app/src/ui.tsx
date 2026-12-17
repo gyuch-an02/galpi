@@ -1,5 +1,5 @@
 // Small shared pieces: icons, the silk ribbon, the wordmark, icon buttons, menus that close on outside click.
-import { useEffect, useRef, type ReactNode, type ButtonHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type ReactNode, type ButtonHTMLAttributes } from "react";
 import { ICONS, type IconName } from "./assets/icons";
 import { WORDMARK_INNER, WORDMARK_STROKE, WORDMARK_VIEWBOX } from "./assets/wordmark";
 import { GMARK_PATHS, GMARK_STROKE, GMARK_TILE, GMARK_VIEWBOX } from "./assets/gmark";
@@ -239,4 +239,82 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, deps: unk
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
+}
+
+/**
+ * A pop-up the reader can move by its header and resize from its lower-right corner.
+ * The size is remembered per kind of pop-up; the place is not, since each opens by what it explains.
+ */
+export function useFloating(kind: string, el: React.RefObject<HTMLElement | null>, min = { w: 300, h: 180 }) {
+  const key = `galpi:pop-size:${kind}`;
+  const [off, setOff] = useState({ x: 0, y: 0 });
+  const [size, setSize] = useState<{ w: number; h: number } | null>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(key) || "null");
+      return v && v.w > 0 && v.h > 0 ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  // a pop-up that opened upward is held by its bottom; once resized it is held by its top, so it grows downward
+  const [top, setTop] = useState<number | null>(null);
+
+  const follow = (e: React.PointerEvent, move: (dx: number, dy: number) => void, done?: () => void) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x0 = e.clientX;
+    const y0 = e.clientY;
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    document.body.classList.add("dragging");
+    const onMove = (ev: PointerEvent) => move(ev.clientX - x0, ev.clientY - y0);
+    const onUp = () => {
+      target.removeEventListener("pointermove", onMove);
+      target.removeEventListener("pointerup", onUp);
+      target.removeEventListener("pointercancel", onUp);
+      document.body.classList.remove("dragging");
+      done?.();
+    };
+    target.addEventListener("pointermove", onMove);
+    target.addEventListener("pointerup", onUp);
+    target.addEventListener("pointercancel", onUp);
+  };
+
+  const onHeadDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || (e.target as Element).closest("button, input, textarea, a, select")) return;
+    const start = off;
+    follow(e, (dx, dy) => setOff({ x: start.x + dx, y: start.y + dy }));
+  };
+
+  const onGripDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !el.current) return;
+    const box = el.current.getBoundingClientRect();
+    if (top === null && getComputedStyle(el.current).bottom !== "auto") setTop(el.current.offsetTop);
+    let last = { w: box.width, h: box.height };
+    follow(
+      e,
+      (dx, dy) => {
+        last = {
+          w: Math.round(Math.min(Math.max(box.width + dx, min.w), window.innerWidth - 40)),
+          h: Math.round(Math.min(Math.max(box.height + dy, min.h), window.innerHeight - 60)),
+        };
+        setSize(last);
+      },
+      () => {
+        try {
+          localStorage.setItem(key, JSON.stringify(last));
+        } catch {
+          /* only a convenience */
+        }
+      },
+    );
+  };
+
+  const style: React.CSSProperties = {
+    translate: off.x || off.y ? `${off.x}px ${off.y}px` : undefined,
+    ...(size ? { width: size.w, height: size.h, maxHeight: "none" } : {}),
+    ...(top !== null ? { top, bottom: "auto" } : {}),
+  };
+  const grip = <span className="pop-grip" aria-hidden="true" onPointerDown={onGripDown} />;
+  return { style, onHeadDown, grip };
 }

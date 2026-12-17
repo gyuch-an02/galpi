@@ -5,7 +5,8 @@ import { api } from "../engine";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
 import type { Analysis, CitationMarker, Facet, Rect, RefEntry, WholeTranslation, FigureBox } from "../types";
-import { GMark, Icon, IconButton, Menu, useDismiss } from "../ui";
+import { GMark, Icon, IconButton, Menu, useDismiss, useFloating } from "../ui";
+import { Cited, type CiteHandlers } from "./Cited";
 import { RefPop } from "./RefPop";
 import { FigPop } from "./FigPop";
 import { reducedMotion } from "../lib/motion";
@@ -507,6 +508,15 @@ export function Desk(props: {
     }
   };
 
+  // ---- sentence links inside pop-ups: hover shows the sentence, click goes there -----------
+  const [popCite, setPopCite] = useState<CiteMark | null>(null);
+  const goSentence = (id: string) => {
+    remember();
+    scrollToSentence(id, 0.35);
+    setFlash({ id, n: Date.now() });
+  };
+  const popLinks = { exists: (id: string) => idx.byId.has(id), onHover: setPopCite, onJump: goSentence } satisfies Omit<CiteHandlers, "numbers">;
+
   // ---- figures: a G at each one's corner opens Claude's explanation -----------------------
   const [figs, setFigs] = useState<FigureBox[]>([]);
   // which figure's explanation is open, and which way it opens so it stays on screen
@@ -592,7 +602,7 @@ export function Desk(props: {
   const hl = visibleHighlights(analysis, facetsOn, density, hlAll);
   const hlById = new Map(hl.map((h) => [h.id, h.facet]));
   for (const [id, f] of Object.entries(marks)) if (facetsOn[f]) hlById.set(id, f);
-  const citeById = new Map(cites.map((c) => [c.id, c.n]));
+  const citeById = new Map((popCite ? [...cites, popCite] : cites).map((c) => [c.id, c.n]));
   const matchSet = new Set(matches);
   const selSet = new Set(sel);
   const inFocus = (id: string) => !focus || idx.sectionOf.get(id) === currentSection;
@@ -858,8 +868,8 @@ export function Desk(props: {
         clearSel();
       };
       out.push(
-        <section key="card" className="pcard" aria-label={title} style={{ left, top }} onClick={(e) => e.stopPropagation()}>
-          <div className="head">
+        <Floating key={`card${card.ids.join()}`} kind="explain" className="pcard" label={title} style={{ left, top }}
+          head={<>
             <h3>
               <span className="spark">{card.kind === "explain" ? <GMark size={18} /> : <Icon name="translate" size={16} />}</span>
               {title}
@@ -876,11 +886,16 @@ export function Desk(props: {
               />
               <IconButton icon="dismiss" label="닫기" size="sm" onClick={() => setCard(null)} />
             </div>
-          </div>
+          </>}
+        >
           {card.error ? (
             <p className="text" style={{ color: "var(--warn)" }}>{card.error}</p>
           ) : card.kind === "explain" ? (
-            card.text ? <p className="text">{card.text}</p> : <p className="text wait">풀어 쓰는 중이에요</p>
+            card.text ? (
+              <p className="text">
+                <Cited text={card.text} cite={{ ...popLinks, numbers: new Map() }} />
+              </p>
+            ) : <p className="text wait">풀어 쓰는 중이에요</p>
           ) : card.items ? (
             <p className="text">{card.items.map((x) => x.ko).join(" ")}</p>
           ) : (
@@ -901,7 +916,7 @@ export function Desk(props: {
               <Icon name="arrow_up" size={14} />
             </button>
           </div>
-        </section>,
+        </Floating>,
       );
     }
     return out;
@@ -928,6 +943,7 @@ export function Desk(props: {
         origin={`${Math.round(((r[1] + r[3]) / 2) * s - Math.max(8, Math.min(r[1] * s - 24, pw * s - width - 8)))}px ${upward ? "100%" : "0"}`}
         onClose={() => setRefPop(null)}
         onOpenPaper={props.onOpenPaper}
+        cite={popLinks}
       />
     );
   };
@@ -952,11 +968,7 @@ export function Desk(props: {
         maxHeight={figPop.room}
         origin={`${Math.round(bx + 15 - left)}px ${figPop.up ? "100%" : "0"}`}
         textOf={(id) => idx.byId.get(id)?.text ?? ""}
-        onJump={(id) => {
-          remember();
-          scrollToSentence(id, 0.35);
-          setFlash({ id, n: Date.now() });
-        }}
+        {...popLinks}
         onClose={() => setFigPop(null)}
       />
     );
@@ -976,6 +988,7 @@ export function Desk(props: {
         term={t.term}
         text={term.text}
         onClose={() => setTerm(null)}
+        cite={popLinks}
       />
     );
   };
@@ -1303,12 +1316,31 @@ function PageCanvas({ doc, page, scale, active }: { doc: PDFDocumentProxy | null
   return <canvas ref={ref} aria-label={`${page + 1}쪽`} role="img" />;
 }
 
-function TermPop({ left, top, term, text, onClose }: { left: number; top: number; term: string; text?: string; onClose: () => void }) {
+function TermPop({ left, top, term, text, onClose, cite }: { left: number; top: number; term: string; text?: string; onClose: () => void; cite: Omit<CiteHandlers, "numbers"> }) {
   const ref = useDismiss(true, onClose);
+  const float = useFloating("term", ref, { w: 220, h: 90 });
   return (
-    <div ref={ref} className="term-pop" role="dialog" aria-label={term} style={{ left, top }} onClick={(e) => e.stopPropagation()}>
-      <h3>{term}</h3>
-      <p>{text ?? "뜻을 찾는 중이에요"}</p>
+    <div ref={ref} className="term-pop" role="dialog" aria-label={term} style={{ left, top, ...float.style }} onClick={(e) => e.stopPropagation()}>
+      <h3 className="movable" onPointerDown={float.onHeadDown}>
+        {term}
+      </h3>
+      <p>{text ? <Cited text={text} cite={{ ...cite, numbers: new Map() }} /> : "뜻을 찾는 중이에요"}</p>
+      {float.grip}
     </div>
+  );
+}
+
+/** a pop-up card the reader can move by its header and resize from its corner */
+function Floating(props: { kind: string; className: string; label: string; style: React.CSSProperties; head: React.ReactNode; children: React.ReactNode }) {
+  const ref = useRef<HTMLElement>(null);
+  const float = useFloating(props.kind, ref);
+  return (
+    <section ref={ref} className={props.className} aria-label={props.label} style={{ ...props.style, ...float.style }} onClick={(e) => e.stopPropagation()}>
+      <div className="head movable" onPointerDown={float.onHeadDown}>
+        {props.head}
+      </div>
+      {props.children}
+      {float.grip}
+    </section>
   );
 }

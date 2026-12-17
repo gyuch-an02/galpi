@@ -401,7 +401,7 @@ class FakeBrain:
             return {
                 "what": f"예시 모드예요. Claude에 연결하면 이 그림이 무엇을 비교하는지 여기에 나와요. (그림 {len(images or [])}장을 받았어요.)",
                 "read": "예시 설명: 축과 색, 기호가 무엇을 뜻하는지 여기에 나와요.",
-                "finding": "예시 설명: 이 그림이 뒷받침하는 핵심 결과가 여기에 나와요.",
+                "finding": "예시 설명: 이 그림이 뒷받침하는 핵심 결과가 여기에 나와요." + "".join(f" [{i}]" for i in re.findall(r"^\[(s\d{4})\] ", prompt, re.M)[:1]),
                 "caveat": "예시 설명: 읽을 때 조심할 점이 여기에 나와요.",
             }
         ids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)

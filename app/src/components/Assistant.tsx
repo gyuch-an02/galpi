@@ -3,6 +3,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Analysis, Message } from "../types";
 import { splitTitle, type PaperIndex } from "../paper";
 import { NowSection } from "./NowSection";
+import { Cited } from "./Cited";
 import { GMark, Icon, IconButton, Menu, Ribbon } from "../ui";
 import type { CiteMark } from "./Desk";
 
@@ -170,6 +171,7 @@ export function Assistant(props: {
   };
 
   const label = scopeLabel(idx, scope, props.currentSection);
+  const sumCite = { numbers: new Map<string, number>(), exists: (id: string) => idx.byId.has(id), onHover: props.onCiteHover, onJump: props.onCiteClick };
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
 
   return (
@@ -229,7 +231,9 @@ export function Assistant(props: {
             />
             {analysisState === "ready" && analysis ? (
               <>
-                <p className="claim">{analysis.core_claim}</p>
+                <p className="claim">
+                  <Cited text={analysis.core_claim} cite={sumCite} />
+                </p>
                 {(
                   [
                     ["무엇이 문제였나", analysis.summary.problem],
@@ -241,7 +245,9 @@ export function Assistant(props: {
                   t ? (
                     <section key={h} className="blk">
                       <h3>{h}</h3>
-                      <p>{t}</p>
+                      <p>
+                        <Cited text={t} cite={sumCite} />
+                      </p>
                     </section>
                   ) : null,
                 )}

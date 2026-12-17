@@ -2,7 +2,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../engine";
 import type { FigureBox, FigureExplain } from "../types";
-import { GMark, IconButton, useDismiss } from "../ui";
+import { GMark, IconButton, useDismiss, useFloating } from "../ui";
+import { Cited } from "./Cited";
+import type { CiteMark } from "./Desk";
 
 const PARTS: [keyof FigureExplain, string][] = [
   ["what", "무엇을 보여 주나"],
@@ -20,11 +22,14 @@ export function FigPop(props: {
   origin?: string;
   maxHeight?: number;
   textOf: (id: string) => string;
+  exists: (id: string) => boolean;
+  onHover: (c: CiteMark | null) => void;
   onJump: (id: string) => void;
   onClose: () => void;
 }) {
   const { sha, fig } = props;
   const ref = useDismiss(true, props.onClose);
+  const float = useFloating("figure", ref, { w: 320, h: 200 });
   const [data, setData] = useState<FigureExplain | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -41,15 +46,16 @@ export function FigPop(props: {
     };
   }, [sha, fig.n, attempt]);
 
+  const cite = { numbers: new Map<string, number>(), exists: props.exists, onHover: props.onHover, onJump: props.onJump };
   return (
     <section
       ref={ref}
       className="ref-pop fig-pop"
       aria-label={`Figure ${fig.n} 설명`}
-      style={{ left: props.left, top: props.top, bottom: props.bottom, maxHeight: props.maxHeight, transformOrigin: props.origin }}
+      style={{ left: props.left, top: props.top, bottom: props.bottom, maxHeight: props.maxHeight, transformOrigin: props.origin, ...float.style }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="ref-head">
+      <div className="ref-head movable" onPointerDown={float.onHeadDown}>
         <h3>
           <GMark size={18} />
           Figure {fig.n}
@@ -72,7 +78,9 @@ export function FigPop(props: {
               data[k] ? (
                 <div key={k} className="fig-part">
                   <h4>{label}</h4>
-                  <p>{data[k] as string}</p>
+                  <p>
+                    <Cited text={data[k] as string} cite={cite} />
+                  </p>
                 </div>
               ) : null,
             )}
@@ -93,6 +101,7 @@ export function FigPop(props: {
           </>
         )}
       </div>
+      {float.grip}
     </section>
   );
 }

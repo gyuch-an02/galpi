@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { api } from "../engine";
 import { openExternal, scholarSearch } from "../lib/open";
 import type { CitationMarker, RefEntry, ResolvedRef } from "../types";
-import { GMark, Icon, IconButton, useDismiss } from "../ui";
+import { GMark, Icon, IconButton, useDismiss, useFloating } from "../ui";
+import { Cited, type CiteHandlers } from "./Cited";
 
 type AddState = { n: number; state: "adding" | "added" | "browser" | "error"; text?: string; sha?: string; path?: string };
 
@@ -28,9 +29,11 @@ export function RefPop(props: {
   origin?: string;
   onClose: () => void;
   onOpenPaper: (p: { sha: string; path?: string }) => void;
+  cite: Omit<CiteHandlers, "numbers">;
 }) {
   const { sha, marker, entries } = props;
   const ref = useDismiss(true, props.onClose);
+  const float = useFloating("reference", ref, { w: 320, h: 200 });
   // each cited paper is looked up on its own, so the first answers show while the rest arrive
   const [found, setFound] = useState<Map<number, ResolvedRef>>(new Map());
   const [failed, setFailed] = useState<string | null>(null);
@@ -108,10 +111,10 @@ export function RefPop(props: {
       className="ref-pop"
       role="dialog"
       aria-label={`참고문헌 ${labels.join(", ")}`}
-      style={{ left: props.left, top: props.top, bottom: props.bottom, transformOrigin: props.origin }}
+      style={{ left: props.left, top: props.top, bottom: props.bottom, transformOrigin: props.origin, ...float.style }}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="ref-head">
+      <div className="ref-head movable" onPointerDown={float.onHeadDown}>
         <h3>참고문헌 {labels.join(", ")}</h3>
         <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />
       </div>
@@ -209,7 +212,9 @@ export function RefPop(props: {
               <GMark size={16} />
               <span>왜 인용했나</span>
             </div>
-            <p className={why.state === "error" ? "error" : ""}>{why.state === "loading" ? "설명을 만드는 중이에요" : why.text}</p>
+            <p className={why.state === "error" ? "error" : ""}>
+              {why.state === "loading" ? "설명을 만드는 중이에요" : why.state === "done" && why.text ? <Cited text={why.text} cite={{ ...props.cite, numbers: new Map() }} /> : why.text}
+            </p>
             {why.state === "error" && (
               <button type="button" className="retry" onClick={explain}>
                 다시 시도
@@ -218,6 +223,7 @@ export function RefPop(props: {
           </div>
         )}
       </div>
+      {float.grip}
     </div>
   );
 }

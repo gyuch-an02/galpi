@@ -216,6 +216,7 @@ FIGURE_TASK = """Explain Figure {n} using the image, its caption and the sentenc
 - read: how to read it (what the axes, colours, symbols, rows or arrows mean), two or three sentences.
 - finding: the key result the figure supports, as the paper states it, one or two sentences.
 - caveat: what to keep in mind while reading it (scales, sample sizes, what it does not show), one or two sentences, or an empty string if nothing stands out.
+When a point rests on one of the sentences below, put that sentence's ID in square brackets right after it, like [s0042]. Never write IDs any other way.
 
 CAPTION
 {caption}
@@ -241,6 +242,7 @@ SECTION_TASK = """The reader has just reached the section below. Explain it so t
 - role: what this section does in the paper's argument, in one or two Korean sentences: why it is here and what it shows or sets up.
 - points: the two to four things to take away from this section, each one Korean sentence, each with the IDs of the one to three sentences that support it.
 - watch: one Korean sentence on what deserves a careful look while reading it (a figure, an assumption, a number, a comparison), or an empty string if nothing stands out.
+In role and watch, when you rest on a sentence, put its ID in square brackets right after the point, like [s0042]. Never write IDs any other way.
 
 THE PAPER'S MAIN CLAIM
 {claim}
