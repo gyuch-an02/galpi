@@ -1,0 +1,148 @@
+"""Everything Galpi says to Claude lives here, so the wording can be tuned in one place."""
+
+VOICE = (
+    "Write in natural Korean, in the polite 해요체, short and plain, like a kind senior labmate. "
+    "Keep English technical terms, gene names, model names and numbers as they are in the paper. "
+    "Never invent facts that are not in the paper."
+)
+
+ANALYZE_SYSTEM = f"""You help one Korean graduate student read a scientific paper with focus.
+You receive the paper as numbered sentences. Each line starts with an ID like [s0042].
+Refer to sentences ONLY by these IDs. Never quote, rewrite or translate the paper to point at something.
+{VOICE}"""
+
+ANALYZE_TASK = """Read the paper below and return the JSON the schema asks for.
+
+- core_claim: the paper's main claim in one Korean sentence.
+- summary: four short parts in Korean (problem, method, findings, limits), one to three sentences each.
+- sections: for every section heading ID listed under HEADINGS, a gist (one Korean phrase of at most 30 characters, the single most useful takeaway) and a summary (two or three Korean sentences).
+- questions: exactly three questions in Korean that a reader should hold in mind before reading. Each must be answered by the paper; give the 1–3 sentence IDs that answer it.
+- highlights: key sentences, each with a facet (result, method, novelty, limitation) and a level.
+  level 1 = the essential few (about one in every 12 body sentences), level 2 = adds about as many again, level 3 = adds about as many again.
+  Spread highlights evenly across the whole paper, so every section has some, rather than clustering them in the abstract.
+  Use only body or caption sentences, never headings, titles or references.
+- terms: up to 12 technical terms a graduate student outside this exact subfield may not know. Give the term exactly as written in the paper, the ID of its first sentence, and a one-sentence Korean definition (at most 70 characters).
+
+HEADINGS
+{headings}
+
+PAPER
+{paper}"""
+
+ANALYZE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["core_claim", "summary", "sections", "questions", "highlights", "terms"],
+    "properties": {
+        "core_claim": {"type": "string"},
+        "summary": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["problem", "method", "findings", "limits"],
+            "properties": {k: {"type": "string"} for k in ("problem", "method", "findings", "limits")},
+        },
+        "sections": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "gist", "summary"],
+                "properties": {"id": {"type": "string"}, "gist": {"type": "string"}, "summary": {"type": "string"}},
+            },
+        },
+        "questions": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["question", "answer_ids"],
+                "properties": {"question": {"type": "string"}, "answer_ids": {"type": "array", "items": {"type": "string"}}},
+            },
+        },
+        "highlights": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "facet", "level"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "facet": {"type": "string", "enum": ["result", "method", "novelty", "limitation"]},
+                    "level": {"type": "integer", "enum": [1, 2, 3]},
+                },
+            },
+        },
+        "terms": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["term", "id", "definition"],
+                "properties": {"term": {"type": "string"}, "id": {"type": "string"}, "definition": {"type": "string"}},
+            },
+        },
+    },
+}
+
+CHAT_SYSTEM = f"""You are the reading companion inside Galpi, a PDF reader. The user is reading the paper below.
+The paper is given as numbered sentences; each line starts with an ID like [s0042].
+{VOICE}
+
+How to answer:
+- Answer the question directly first, then only the context needed. Usually two to four short paragraphs.
+- After each claim that comes from the paper, cite the supporting sentence IDs in square brackets, like [s0042] or [s0042][s0043]. Cite only sentences that really support the claim.
+- If the paper does not say, say so plainly instead of guessing. You may add general background knowledge, but mark it as not from the paper.
+- Do not use headings or bullet lists unless the user asks for a list.
+- End with exactly this block, three short follow-up questions in Korean the user may want to ask next:
+<followups>
+질문 하나
+질문 둘
+질문 셋
+</followups>
+
+PAPER
+{{paper}}"""
+
+SCOPE_SECTION = "The user is reading section {title} ({first}–{last}). Focus on it unless the question is about something else."
+SCOPE_SENTENCES = "The user selected these sentences: {ids}. The question is about them."
+
+EXPLAIN_TASK = """Rewrite the selected sentences below in plain Korean, so a graduate student outside this subfield understands them.
+Explain what they mean in the context of the paper, including any term or abbreviation they rely on. Two to four sentences, no lists, no preamble.
+
+SELECTED
+{selected}
+
+CONTEXT (the surrounding sentences)
+{context}"""
+
+DEFINE_TASK = """Define the term "{term}" as it is used in this sentence of the paper, in one or two plain Korean sentences, no preamble.
+
+SENTENCE
+{sentence}"""
+
+TRANSLATE_SYSTEM = (
+    "You translate English scientific text into natural, accurate Korean for a graduate student. "
+    "Keep technical terms, gene and model names, symbols and numbers as they are when Korean has no settled term. "
+    "Translate each sentence on its own, keeping its ID."
+)
+
+TRANSLATE_TASK = """Translate every sentence below into Korean. Return one item per ID.
+
+{sentences}"""
+
+TRANSLATE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "ko"],
+                "properties": {"id": {"type": "string"}, "ko": {"type": "string"}},
+            },
+        }
+    },
+}

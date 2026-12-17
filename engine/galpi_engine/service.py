@@ -1,0 +1,287 @@
+"""What the app can ask the engine to do, independent of HTTP."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+from dataclasses import asdict
+from pathlib import Path
+from typing import AsyncIterator
+
+from . import prompts
+from .brain import DEFAULT_MODEL, BrainError
+from .pdfmap import PaperMap, Section, Sentence, build_map, numbered_text, sha256_file
+from .store import MAP_VERSION, Store
+
+PAPER_CHAR_LIMIT = 420_000  # about 100k tokens of paper text
+CITE = re.compile(r"\[(s\d{4})\]")
+
+
+class Service:
+    def __init__(self, store: Store, brain):
+        self.store = store
+        self.brain = brain
+        self._maps: dict[str, PaperMap] = {}
+        self._analysis_locks: dict[str, asyncio.Lock] = {}
+
+    # papers -------------------------------------------------------------------
+    def open_paper(self, path: str) -> dict:
+        p = Path(path)
+        if not p.exists():
+            raise FileNotFoundError(path)
+        sha = sha256_file(str(p))
+        row = self.store.get_paper(sha)
+        if row and row["map_json"] and row["map_version"] == MAP_VERSION:
+            self.store.touch(sha, str(p))
+            m = json.loads(row["map_json"])
+        else:
+            pm = build_map(str(p))
+            m = pm.to_dict()
+            self.store.put_map(sha, str(p), pm.title, m)
+            row = self.store.get_paper(sha)
+        self._maps[sha] = _from_dict(m)
+        return {
+            "sha": sha,
+            "map": m,
+            "analysis": json.loads(row["analysis_json"]) if row and row["analysis_json"] else None,
+            "reading": row["reading_sid"] if row else None,
+            "messages": self.store.messages(sha),
+        }
+
+    def paper_path(self, sha: str) -> str:
+        row = self.store.get_paper(sha)
+        if not row:
+            raise KeyError(sha)
+        return row["path"]
+
+    def _map(self, sha: str) -> PaperMap:
+        if sha not in self._maps:
+            row = self.store.get_paper(sha)
+            if not row:
+                raise KeyError(sha)
+            self._maps[sha] = _from_dict(json.loads(row["map_json"]))
+        return self._maps[sha]
+
+    def set_reading(self, sha: str, sid: str):
+        self.store.set_reading(sha, sid)
+
+    # analysis -----------------------------------------------------------------
+    async def analyze(self, sha: str, force: bool = False, model: str = DEFAULT_MODEL) -> dict:
+        lock = self._analysis_locks.setdefault(sha, asyncio.Lock())
+        async with lock:
+            row = self.store.get_paper(sha)
+            if row and row["analysis_json"] and not force:
+                return json.loads(row["analysis_json"])
+            pm = self._map(sha)
+            headings = "\n".join(f"- {s.id} {s.title}" for s in pm.sections) or "- (none found)"
+            paper = numbered_text(pm, limit_chars=PAPER_CHAR_LIMIT)
+            raw = await self.brain.json(
+                prompts.ANALYZE_SYSTEM,
+                prompts.ANALYZE_TASK.format(headings=headings, paper=paper),
+                prompts.ANALYZE_SCHEMA,
+                model,
+            )
+            clean = _clean_analysis(raw, pm)
+            _locate_terms(clean["terms"], pm, self.paper_path(sha))
+            self.store.put_analysis(sha, clean)
+            return clean
+
+    # chat ---------------------------------------------------------------------
+    async def chat(self, sha: str, question: str, scope: dict | None = None, model: str = DEFAULT_MODEL) -> AsyncIterator[dict]:
+        pm = self._map(sha)
+        valid = {s.id for s in pm.sentences}
+        history = self.store.messages(sha, limit=12)
+        self.store.add_message(sha, "user", question, {"scope": scope or {}})
+        system = prompts.CHAT_SYSTEM.format(paper=numbered_text(pm, limit_chars=PAPER_CHAR_LIMIT))
+        parts = []
+        for m in history:
+            who = "User" if m["role"] == "user" else "Assistant"
+            parts.append(f"{who}: {m['content']}")
+        scope_line = ""
+        if scope and scope.get("section"):
+            sec = next((s for s in pm.sections if s.id == scope["section"]), None)
+            if sec:
+                ids = [s.id for s in pm.sentences if s.section == sec.id]
+                scope_line = prompts.SCOPE_SECTION.format(title=sec.title, first=ids[0], last=ids[-1])
+        if scope and scope.get("sentences"):
+            ids = [i for i in scope["sentences"] if i in valid]
+            if ids:
+                scope_line = prompts.SCOPE_SENTENCES.format(ids=", ".join(ids))
+        prompt = "\n\n".join(filter(None, ["\n".join(parts) if parts else "", scope_line, f"User: {question}"]))
+
+        full = ""
+        shown = 0
+        try:
+            async for delta in self.brain.stream(system, prompt, model):
+                full += delta
+                visible = full.split("<followups>")[0]
+                # hold back a partial "<followups" tag
+                safe = len(visible)
+                tail = visible[-12:]
+                if "<" in tail:
+                    safe = len(visible) - (len(tail) - tail.rindex("<"))
+                if safe > shown:
+                    yield {"type": "delta", "text": visible[shown:safe]}
+                    shown = safe
+        except BrainError as e:
+            yield {"type": "error", "kind": e.kind, "message": str(e)}
+            return
+        answer = full.split("<followups>")[0].rstrip()
+        if len(answer) > shown:
+            yield {"type": "delta", "text": answer[shown:]}
+        follow = []
+        m = re.search(r"<followups>(.*?)(</followups>|$)", full, re.S)
+        if m:
+            follow = [ln.strip(" -•\t") for ln in m.group(1).strip().splitlines() if ln.strip(" -•\t")][:3]
+        cites = []
+        for sid in CITE.findall(answer):
+            if sid in valid and sid not in cites:
+                cites.append(sid)
+        meta = {"cites": cites, "followups": follow, "model": model}
+        msg_id = self.store.add_message(sha, "assistant", answer, meta)
+        yield {"type": "done", "id": msg_id, "text": answer, **meta}
+
+    def clear_chat(self, sha: str):
+        self.store.clear_messages(sha)
+
+    # sentence tools -------------------------------------------------------------
+    async def explain(self, sha: str, ids: list[str], model: str = DEFAULT_MODEL) -> dict:
+        pm = self._map(sha)
+        by = {s.id: s for s in pm.sentences}
+        ids = [i for i in ids if i in by]
+        if not ids:
+            raise ValueError("no sentences")
+        key = _key("explain", sha, ids)
+        cached = self.store.cache_get(key)
+        if cached:
+            return cached
+        order = [s.id for s in pm.sentences]
+        lo, hi = order.index(ids[0]), order.index(ids[-1])
+        ctx = [by[i] for i in order[max(0, lo - 4): hi + 3]]
+        text = ""
+        async for d in self.brain.stream(
+            prompts.ANALYZE_SYSTEM,
+            prompts.EXPLAIN_TASK.format(
+                selected="\n".join(f"[{i}] {by[i].text}" for i in ids),
+                context="\n".join(f"[{s.id}] {s.text}" for s in ctx),
+            ),
+            model,
+        ):
+            text += d
+        out = {"ids": ids, "text": text.strip()}
+        self.store.cache_put(key, out)
+        return out
+
+    async def define(self, sha: str, term: str, sid: str, model: str = "haiku") -> dict:
+        pm = self._map(sha)
+        s = next((x for x in pm.sentences if x.id == sid), None)
+        if not s:
+            raise ValueError("no sentence")
+        key = _key("define", sha, [term.lower(), sid])
+        cached = self.store.cache_get(key)
+        if cached:
+            return cached
+        text = ""
+        async for d in self.brain.stream(prompts.ANALYZE_SYSTEM, prompts.DEFINE_TASK.format(term=term, sentence=s.text), model):
+            text += d
+        out = {"term": term, "id": sid, "text": text.strip()}
+        self.store.cache_put(key, out)
+        return out
+
+    async def translate(self, sha: str, ids: list[str], model: str = "haiku") -> dict:
+        pm = self._map(sha)
+        by = {s.id: s for s in pm.sentences}
+        ids = [i for i in ids if i in by]
+        out: dict[str, str] = {}
+        todo = []
+        for i in ids:
+            c = self.store.cache_get(_key("tr", sha, [i]))
+            if c:
+                out[i] = c
+            else:
+                todo.append(i)
+        for start in range(0, len(todo), 60):
+            chunk = todo[start: start + 60]
+            res = await self.brain.json(
+                prompts.TRANSLATE_SYSTEM,
+                prompts.TRANSLATE_TASK.format(sentences="\n".join(f"[{i}] {by[i].text}" for i in chunk)),
+                prompts.TRANSLATE_SCHEMA,
+                model,
+            )
+            for item in res.get("items", []):
+                if item.get("id") in by:
+                    out[item["id"]] = item.get("ko", "")
+                    self.store.cache_put(_key("tr", sha, [item["id"]]), item.get("ko", ""))
+        return {"items": [{"id": i, "ko": out[i]} for i in ids if i in out]}
+
+
+def _key(kind: str, sha: str, parts: list[str]) -> str:
+    return kind + ":" + sha[:16] + ":" + hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
+
+
+def _from_dict(m: dict) -> PaperMap:
+    return PaperMap(
+        sha256=m["sha256"],
+        title=m["title"],
+        pages=m["pages"],
+        sentences=[Sentence(**s) for s in m["sentences"]],
+        sections=[Section(**s) for s in m["sections"]],
+    )
+
+
+def _clean_analysis(raw: dict, pm: PaperMap) -> dict:
+    """Keep only what points at real sentences of the right kind."""
+    kinds = {s.id: s.kind for s in pm.sentences}
+    section_ids = {s.id for s in pm.sections}
+    hl, seen = [], set()
+    for h in raw.get("highlights", []):
+        i = h.get("id")
+        if kinds.get(i) in ("body", "caption") and i not in seen and h.get("facet") in ("result", "method", "novelty", "limitation"):
+            seen.add(i)
+            hl.append({"id": i, "facet": h["facet"], "level": int(h.get("level", 2)) if str(h.get("level", 2)) in "123" else 2})
+    questions = []
+    for q in raw.get("questions", [])[:3]:
+        ids = [i for i in q.get("answer_ids", []) if i in kinds]
+        questions.append({"question": q.get("question", ""), "answer_ids": ids})
+    sections = [s for s in raw.get("sections", []) if s.get("id") in section_ids]
+    terms = []
+    for t in raw.get("terms", [])[:12]:
+        if t.get("id") in kinds and t.get("term"):
+            # make sure the term really appears in that sentence
+            sent = next(s for s in pm.sentences if s.id == t["id"])
+            if t["term"].lower() in sent.text.lower():
+                terms.append({"term": t["term"], "id": t["id"], "definition": t.get("definition", "")})
+    summary = raw.get("summary") or {}
+    return {
+        "core_claim": raw.get("core_claim", ""),
+        "summary": {k: summary.get(k, "") for k in ("problem", "method", "findings", "limits")},
+        "sections": sections,
+        "questions": questions,
+        "highlights": hl,
+        "terms": terms,
+    }
+
+
+def _locate_terms(terms: list[dict], pm: PaperMap, pdf_path: str) -> None:
+    """Give each term the boxes where it sits inside its own sentence on the page."""
+    if not terms:
+        return
+    import pymupdf
+
+    by_id = {s.id: s for s in pm.sentences}
+    try:
+        doc = pymupdf.open(pdf_path)
+    except Exception:
+        return
+    with doc:
+        for t in terms:
+            sent = by_id.get(t["id"])
+            hits: list[list[float]] = []
+            for page, x0, y0, x1, y1 in (sent.rects if sent else []):
+                clip = pymupdf.Rect(x0 - 1, y0 - 1, x1 + 1, y1 + 1)
+                for r in doc[int(page)].search_for(t["term"], clip=clip):
+                    box = [int(page), round(r.x0, 2), round(r.y0, 2), round(r.x1, 2), round(r.y1, 2)]
+                    if box not in hits:
+                        hits.append(box)
+            t["rects"] = hits

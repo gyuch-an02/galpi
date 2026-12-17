@@ -1,0 +1,26 @@
+[project]
+name = "galpi-engine"
+version = "0.1.0"
+description = "Galpi's local engine: PDF sentence map, storage, and Claude calls"
+requires-python = ">=3.11"
+dependencies = [
+  "pymupdf>=1.25",
+  "aiohttp>=3.9",
+  "claude-agent-sdk>=0.2.198",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+galpi-engine = "galpi_engine.__main__:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["galpi_engine"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

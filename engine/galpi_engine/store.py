@@ -1,0 +1,127 @@
+"""Local storage: one SQLite file in the user's data folder. Nothing leaves the machine
+except what is sent to Claude."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import time
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS papers (
+  sha TEXT PRIMARY KEY,
+  path TEXT NOT NULL,
+  title TEXT,
+  added REAL,
+  opened REAL,
+  map_json TEXT,
+  analysis_json TEXT,
+  reading_sid TEXT,
+  map_version INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sha TEXT NOT NULL,
+  created REAL,
+  role TEXT,
+  content TEXT,
+  meta TEXT
+);
+CREATE INDEX IF NOT EXISTS messages_sha ON messages(sha, id);
+CREATE TABLE IF NOT EXISTS cache (
+  key TEXT PRIMARY KEY,
+  value TEXT,
+  created REAL
+);
+"""
+
+MAP_VERSION = 3  # bump when the sentence map format or rules change
+
+
+class Store:
+    def __init__(self, data_dir: Path):
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self.path = data_dir / "galpi.sqlite3"
+        self._lock = threading.Lock()
+        self.db = sqlite3.connect(self.path, check_same_thread=False)
+        self.db.executescript(SCHEMA)
+        self.db.commit()
+
+    # papers -------------------------------------------------------------
+    def get_paper(self, sha: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT sha, path, title, added, opened, map_json, analysis_json, reading_sid, map_version FROM papers WHERE sha=?",
+            (sha,),
+        ).fetchone()
+        if not row:
+            return None
+        keys = ["sha", "path", "title", "added", "opened", "map_json", "analysis_json", "reading_sid", "map_version"]
+        return dict(zip(keys, row))
+
+    def put_map(self, sha: str, path: str, title: str, map_dict: dict):
+        now = time.time()
+        with self._lock:
+            self.db.execute(
+                """INSERT INTO papers(sha, path, title, added, opened, map_json, map_version)
+                   VALUES(?,?,?,?,?,?,?)
+                   ON CONFLICT(sha) DO UPDATE SET path=excluded.path, title=excluded.title,
+                   opened=excluded.opened, map_json=excluded.map_json, map_version=excluded.map_version""",
+                (sha, path, title, now, now, json.dumps(map_dict, ensure_ascii=False), MAP_VERSION),
+            )
+            self.db.commit()
+
+    def touch(self, sha: str, path: str):
+        with self._lock:
+            self.db.execute("UPDATE papers SET opened=?, path=? WHERE sha=?", (time.time(), path, sha))
+            self.db.commit()
+
+    def put_analysis(self, sha: str, analysis: dict):
+        with self._lock:
+            self.db.execute("UPDATE papers SET analysis_json=? WHERE sha=?", (json.dumps(analysis, ensure_ascii=False), sha))
+            self.db.commit()
+
+    def set_reading(self, sha: str, sid: str):
+        with self._lock:
+            self.db.execute("UPDATE papers SET reading_sid=? WHERE sha=?", (sid, sha))
+            self.db.commit()
+
+    def recent(self, limit: int = 20) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT sha, path, title, opened, analysis_json IS NOT NULL FROM papers ORDER BY opened DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(sha=r[0], path=r[1], title=r[2], opened=r[3], analyzed=bool(r[4])) for r in rows]
+
+    # chat ---------------------------------------------------------------
+    def add_message(self, sha: str, role: str, content: str, meta: dict | None = None) -> int:
+        with self._lock:
+            cur = self.db.execute(
+                "INSERT INTO messages(sha, created, role, content, meta) VALUES(?,?,?,?,?)",
+                (sha, time.time(), role, content, json.dumps(meta or {}, ensure_ascii=False)),
+            )
+            self.db.commit()
+            return cur.lastrowid
+
+    def messages(self, sha: str, limit: int = 40) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT id, created, role, content, meta FROM messages WHERE sha=? ORDER BY id DESC LIMIT ?", (sha, limit)
+        ).fetchall()
+        return [dict(id=r[0], created=r[1], role=r[2], content=r[3], meta=json.loads(r[4] or "{}")) for r in reversed(rows)]
+
+    def clear_messages(self, sha: str):
+        with self._lock:
+            self.db.execute("DELETE FROM messages WHERE sha=?", (sha,))
+            self.db.commit()
+
+    # small results (explanations, translations, definitions) -------------
+    def cache_get(self, key: str):
+        row = self.db.execute("SELECT value FROM cache WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def cache_put(self, key: str, value):
+        with self._lock:
+            self.db.execute(
+                "INSERT OR REPLACE INTO cache(key, value, created) VALUES(?,?,?)",
+                (key, json.dumps(value, ensure_ascii=False), time.time()),
+            )
+            self.db.commit()

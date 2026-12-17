@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+*.egg-info/
+__pycache__/
+.pytest_cache/
+.venv/
+app/src-tauri/target/
+app/src-tauri/gen/schemas/
+app/src-tauri/binaries/galpi-engine-*
+*.key
+*.key.pub
+.env

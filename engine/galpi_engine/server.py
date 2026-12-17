@@ -1,0 +1,135 @@
+"""Local HTTP API on 127.0.0.1 for the Galpi window. Every request must carry the
+session token that the engine printed when it started, so no other program or web page
+on the machine can use it."""
+from __future__ import annotations
+
+import json
+import secrets
+from pathlib import Path
+
+from aiohttp import web
+
+from .brain import MODELS, BrainError
+
+TOKEN_KEY = web.AppKey("token", str)
+
+ALLOWED_ORIGINS = {
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "http://localhost:1420",
+    "http://127.0.0.1:1420",
+}
+
+
+def make_app(service, token: str | None = None) -> web.Application:
+    token = token or secrets.token_urlsafe(24)
+
+    @web.middleware
+    async def guard(request: web.Request, handler):
+        origin = request.headers.get("Origin")
+        cors = {}
+        if origin in ALLOWED_ORIGINS:
+            cors = {
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Headers": "Content-Type, X-Galpi-Token",
+                "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+                "Vary": "Origin",
+            }
+        if request.method == "OPTIONS":
+            return web.Response(status=204, headers=cors)
+        supplied = request.headers.get("X-Galpi-Token") or request.query.get("token")
+        if request.path != "/health" and not secrets.compare_digest(supplied or "", token):
+            return web.json_response({"error": "forbidden"}, status=403, headers=cors)
+        try:
+            resp = await handler(request)
+        except BrainError as e:
+            resp = web.json_response({"error": str(e), "kind": e.kind}, status=502)
+        except FileNotFoundError as e:
+            resp = web.json_response({"error": f"파일을 찾을 수 없어요: {e}"}, status=404)
+        except KeyError:
+            resp = web.json_response({"error": "논문을 먼저 열어 주세요."}, status=404)
+        except ValueError as e:
+            resp = web.json_response({"error": str(e)}, status=400)
+        if isinstance(resp, web.StreamResponse) and not resp.prepared:
+            resp.headers.update(cors)
+        return resp
+
+    app = web.Application(middlewares=[guard], client_max_size=4 * 1024 * 1024)
+    app[TOKEN_KEY] = token
+    r = app.router
+
+    async def health(_):
+        return web.json_response({"ok": True})
+
+    async def auth_status(_):
+        return web.json_response({**service.brain.status(), "models": MODELS})
+
+    async def auth_login(_):
+        return web.json_response(service.brain.login())
+
+    async def open_paper(request):
+        body = await request.json()
+        return web.json_response(service.open_paper(body["path"]))
+
+    async def recent(_):
+        return web.json_response({"papers": service.store.recent()})
+
+    async def paper_file(request):
+        path = Path(service.paper_path(request.match_info["sha"]))
+        return web.FileResponse(path, headers={"Content-Type": "application/pdf", "Cache-Control": "no-store"})
+
+    async def analyze(request):
+        body = await request.json() if request.can_read_body else {}
+        res = await service.analyze(request.match_info["sha"], force=bool(body.get("force")), model=body.get("model") or "sonnet")
+        return web.json_response(res)
+
+    async def reading(request):
+        body = await request.json()
+        service.set_reading(request.match_info["sha"], body["sid"])
+        return web.json_response({"ok": True})
+
+    async def chat(request):
+        body = await request.json()
+        resp = web.StreamResponse(headers={"Content-Type": "text/event-stream", "Cache-Control": "no-cache"})
+        origin = request.headers.get("Origin")
+        if origin in ALLOWED_ORIGINS:
+            resp.headers["Access-Control-Allow-Origin"] = origin
+            resp.headers["Vary"] = "Origin"
+        await resp.prepare(request)
+        async for ev in service.chat(request.match_info["sha"], body["question"], body.get("scope"), body.get("model") or "sonnet"):
+            await resp.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
+        await resp.write_eof()
+        return resp
+
+    async def clear_chat(request):
+        service.clear_chat(request.match_info["sha"])
+        return web.json_response({"ok": True})
+
+    async def explain(request):
+        body = await request.json()
+        return web.json_response(await service.explain(request.match_info["sha"], body["ids"], body.get("model") or "sonnet"))
+
+    async def define(request):
+        body = await request.json()
+        return web.json_response(await service.define(request.match_info["sha"], body["term"], body["id"]))
+
+    async def translate(request):
+        body = await request.json()
+        return web.json_response(await service.translate(request.match_info["sha"], body["ids"]))
+
+    r.add_get("/health", health)
+    r.add_get("/auth/status", auth_status)
+    r.add_post("/auth/login", auth_login)
+    r.add_post("/papers/open", open_paper)
+    r.add_get("/papers/recent", recent)
+    r.add_get("/papers/{sha}/file", paper_file)
+    r.add_post("/papers/{sha}/analyze", analyze)
+    r.add_put("/papers/{sha}/reading", reading)
+    r.add_post("/papers/{sha}/chat", chat)
+    r.add_delete("/papers/{sha}/chat", clear_chat)
+    r.add_post("/papers/{sha}/explain", explain)
+    r.add_post("/papers/{sha}/define", define)
+    r.add_post("/papers/{sha}/translate", translate)
+    r.add_route("OPTIONS", "/{tail:.*}", health)
+    return app

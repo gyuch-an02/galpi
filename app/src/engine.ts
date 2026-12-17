@@ -1,0 +1,104 @@
+// Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
+import type { Analysis, AuthStatus, OpenedPaper, RecentPaper, Scope } from "./types";
+
+export interface EngineInfo {
+  port: number;
+  token: string;
+}
+
+export class EngineError extends Error {
+  kind: string;
+  constructor(message: string, kind = "error") {
+    super(message);
+    this.kind = kind;
+  }
+}
+
+const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function engineInfo(): Promise<EngineInfo> {
+  if (isTauri()) {
+    const { invoke } = await import("@tauri-apps/api/core");
+    for (let i = 0; i < 200; i++) {
+      const info = await invoke<EngineInfo | null>("engine_info");
+      if (info) return info;
+      const err = await invoke<string | null>("engine_error");
+      if (err) throw new EngineError(err, "engine");
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw new EngineError("엔진이 시작되지 않았어요.", "engine");
+  }
+  // in a plain browser (development): ?engine=PORT&token=TOKEN
+  const q = new URLSearchParams(location.search);
+  const port = Number(q.get("engine") || import.meta.env.VITE_ENGINE_PORT);
+  const token = q.get("token") || import.meta.env.VITE_ENGINE_TOKEN || "";
+  if (!port) throw new EngineError("엔진 주소가 없어요.", "engine");
+  return { port, token };
+}
+
+let infoPromise: Promise<EngineInfo> | null = null;
+export const connect = () => (infoPromise ??= engineInfo());
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const { port, token } = await connect();
+  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Galpi-Token": token },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new EngineError(data.error || `요청이 실패했어요 (${res.status})`, data.kind || "error");
+  return data as T;
+}
+
+export const api = {
+  authStatus: () => call<AuthStatus>("GET", "/auth/status"),
+  login: () => call<{ started: boolean }>("POST", "/auth/login"),
+  recent: () => call<{ papers: RecentPaper[] }>("GET", "/papers/recent"),
+  open: (path: string) => call<OpenedPaper>("POST", "/papers/open", { path }),
+  analyze: (sha: string, force = false) => call<Analysis>("POST", `/papers/${sha}/analyze`, { force }),
+  reading: (sha: string, sid: string) => call("PUT", `/papers/${sha}/reading`, { sid }),
+  clearChat: (sha: string) => call("DELETE", `/papers/${sha}/chat`),
+  explain: (sha: string, ids: string[]) => call<{ ids: string[]; text: string }>("POST", `/papers/${sha}/explain`, { ids }),
+  define: (sha: string, term: string, id: string) => call<{ text: string }>("POST", `/papers/${sha}/define`, { term, id }),
+  translate: (sha: string, ids: string[]) => call<{ items: { id: string; ko: string }[] }>("POST", `/papers/${sha}/translate`, { ids }),
+  async fileUrl(sha: string) {
+    const { port, token } = await connect();
+    return `http://127.0.0.1:${port}/papers/${sha}/file?token=${encodeURIComponent(token)}`;
+  },
+};
+
+export type ChatEvent =
+  | { type: "delta"; text: string }
+  | { type: "done"; id: number; text: string; cites: string[]; followups: string[] }
+  | { type: "error"; kind: string; message: string };
+
+export async function* chat(sha: string, question: string, scope: Scope | undefined, model: string): AsyncGenerator<ChatEvent> {
+  const { port, token } = await connect();
+  const res = await fetch(`http://127.0.0.1:${port}/papers/${sha}/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Galpi-Token": token },
+    body: JSON.stringify({ question, scope, model }),
+  });
+  if (!res.ok || !res.body) {
+    const data = await res.json().catch(() => ({}));
+    yield { type: "error", kind: data.kind || "error", message: data.error || "대화를 시작하지 못했어요." };
+    return;
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i;
+    while ((i = buf.indexOf("\n\n")) >= 0) {
+      const chunk = buf.slice(0, i);
+      buf = buf.slice(i + 2);
+      if (chunk.startsWith("data: ")) yield JSON.parse(chunk.slice(6)) as ChatEvent;
+    }
+  }
+}
+
+export { isTauri };
