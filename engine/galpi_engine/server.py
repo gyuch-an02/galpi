@@ -148,6 +148,23 @@ def make_app(service, token: str | None = None) -> web.Application:
             service.scholar.set_key(body.get("key"))
         return web.json_response({"set": bool(service.scholar and service.scholar.key())})
 
+    async def feed(_):
+        service.feed.maybe_start()
+        return web.json_response(service.feed.view())
+
+    async def feed_build(request):
+        body = await request.json() if request.can_read_body else {}
+        started = service.feed.maybe_start(force=bool(body.get("force")))
+        return web.json_response({"started": started, **service.feed.view()})
+
+    async def feed_keywords(request):
+        body = await request.json()
+        return web.json_response({"keywords": service.feed.set_keywords(list(body.get("keywords", [])))})
+
+    async def feed_action(request):
+        body = await request.json()
+        return web.json_response(await service.feed_action(request.match_info["pid"], body.get("action", "")))
+
     async def folders(_):
         return web.json_response({"folders": service.folders()})
 
@@ -241,6 +258,10 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_post("/papers/{sha}/cite-explain", cite_explain)
     r.add_get("/settings/s2key", s2key_get)
     r.add_put("/settings/s2key", s2key_put)
+    r.add_get("/feed", feed)
+    r.add_post("/feed/build", feed_build)
+    r.add_put("/feed/keywords", feed_keywords)
+    r.add_post("/feed/{pid}", feed_action)
     r.add_get("/folders", folders)
     r.add_post("/folders", folder_create)
     r.add_patch("/folders/{id}", folder_update)

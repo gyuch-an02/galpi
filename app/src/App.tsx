@@ -5,6 +5,7 @@ import { TitleBar } from "./components/TitleBar";
 import { SideFooter, type ThemePref } from "./components/Sidebar";
 import { PaperView } from "./PaperView";
 import { Library, type LibMessage, type LibView } from "./components/Library";
+import { Feed } from "./components/Feed";
 import { checkForUpdate, type UpdateInfo } from "./lib/updater";
 import { Icon } from "./ui";
 
@@ -63,6 +64,13 @@ export default function App() {
   const [active, setActive] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryPaper[] | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
+  const [home, setHomeState] = useState<"library" | "feed">(() => (localStorage.getItem("galpi:home") === "feed" ? "feed" : "library"));
+  const [feedCount, setFeedCount] = useState(0);
+  const goHome = (h: "library" | "feed") => {
+    setHomeState(h);
+    localStorage.setItem("galpi:home", h);
+    setActive(null);
+  };
   const [libView, setLibViewState] = useState<LibView>(() => {
     const v = localStorage.getItem("galpi:libview");
     return v === "none" ? "none" : v && /^\d+$/.test(v) ? Number(v) : "all";
@@ -168,6 +176,11 @@ export default function App() {
       }
       refreshAuth();
       refreshLibrary();
+      // the day's feed is picked in the background as soon as the app opens
+      api
+        .feed()
+        .then((v) => setFeedCount(v.items.filter((i) => i.state === "new").length))
+        .catch(() => {});
       const q = new URLSearchParams(location.search).get("open");
       let saved: { paths: string[]; active: string | null } = { paths: [], active: null };
       try {
@@ -454,7 +467,10 @@ export default function App() {
         onSelect={selectTab}
         onClose={closeTab}
         onOpen={addDialog}
-        onLibrary={() => setActive(null)}
+        onLibrary={() => goHome("library")}
+        onFeed={() => goHome("feed")}
+        home={home}
+        feedCount={feedCount}
       />
       {current ? (
         <PaperView
@@ -465,6 +481,10 @@ export default function App() {
           footer={footer}
           onOpenPaper={openPaper}
         />
+      ) : home === "feed" ? (
+        <div className="body">
+          <Feed footer={connected ? footer : null} onOpenPaper={openPaper} onCount={setFeedCount} />
+        </div>
       ) : (
         <div className="body">
           <Library

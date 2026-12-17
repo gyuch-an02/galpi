@@ -49,6 +49,9 @@ class Service:
         self._maps: dict[str, PaperMap] = {}
         self._analysis_locks: dict[str, asyncio.Lock] = {}
         self._refs_locks: dict[str, asyncio.Lock] = {}
+        from .feed import Feed
+
+        self.feed = Feed(self)
 
     # papers -------------------------------------------------------------------
     def open_paper(self, path: str) -> dict:
@@ -344,6 +347,47 @@ class Service:
         out = {"ns": ns, "text": text.strip()}
         self.store.cache_put(key, out)
         return out
+
+    # feed ------------------------------------------------------------------------
+    async def feed_action(self, pid: str, action: str) -> dict:
+        rows = {r["paperId"]: r for r in self.store.feed_rows(("new", "later", "dismissed", "added", "expired"))}
+        item = rows.get(pid)
+        if not item:
+            raise ValueError("피드에서 그 논문을 찾지 못했어요.")
+        if action in ("later", "dismiss", "undo"):
+            self.store.feed_set_state(pid, {"later": "later", "dismiss": "dismissed", "undo": "new"}[action])
+            return {"ok": True}
+        if action != "add":
+            raise ValueError("unknown action")
+        self._need_scholar()
+        have = self._library_match(item)
+        if have:
+            self.store.feed_set_state(pid, "added")
+            self.store.feed_patch(pid, {"librarySha": have})
+            return {"sha": have, "path": self.paper_path(have), "already": True}
+        urls = item.get("pdfs") or ([item["pdf"]] if item.get("pdf") else [])
+        if not urls:
+            raise ScholarError("이 논문은 공개된 PDF가 없어요. ‘논문 보기’로 웹에서 열어 주세요.", "pdf")
+        path, last = None, None
+        for url in urls:
+            try:
+                path = await self.scholar.download_pdf(url, self.papers_dir, item.get("title") or "paper")
+                break
+            except ScholarError as e:
+                last = e
+        if path is None:
+            raise last or ScholarError("PDF를 받지 못했어요.", "pdf")
+        # a paper found through a folder goes into that folder
+        folder = next((s.get("folder") for s in item.get("sources", []) if s.get("folder") is not None), None)
+        if folder is not None and not self.store.folder(folder):
+            folder = None
+        res = await asyncio.get_running_loop().run_in_executor(None, self.add_papers, [str(path)], folder)
+        if not res["added"]:
+            path.unlink(missing_ok=True)
+            raise ValueError("받은 PDF를 열 수 없었어요. ‘논문 보기’로 웹에서 열어 주세요.")
+        self.store.feed_set_state(pid, "added")
+        self.store.feed_patch(pid, {"librarySha": res["added"][0]})
+        return {"sha": res["added"][0], "path": str(path), "already": False, "folder": folder}
 
     # analysis -----------------------------------------------------------------
     async def analyze(self, sha: str, force: bool = False, model: str = DEFAULT_MODEL) -> dict:

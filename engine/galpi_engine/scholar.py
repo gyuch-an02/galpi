@@ -20,6 +20,8 @@ import aiohttp
 log = logging.getLogger("galpi.scholar")
 
 API = "https://api.semanticscholar.org/graph/v1"
+REC_API = "https://api.semanticscholar.org/recommendations/v1"
+FEED_FIELDS = "paperId,title,year,venue,journal,authors,abstract,citationCount,influentialCitationCount,externalIds,openAccessPdf,url,publicationDate"
 FIELDS = "paperId,title,year,venue,journal,authors,abstract,tldr,citationCount,influentialCitationCount,externalIds,openAccessPdf,url,publicationDate"
 UA = "Galpi/0.1 (personal paper reader)"
 MAX_PDF = 80 * 1024 * 1024
@@ -123,6 +125,7 @@ def simplify(p: dict) -> dict:
         "influential": p.get("influentialCitationCount") or 0,
         "pdf": pdf,
         "pdfs": pdfs,
+        "date": p.get("publicationDate"),
         "web": web,
         "s2": p.get("url"),
         "doi": doi,
@@ -177,7 +180,8 @@ class Scholar:
                 if wait > 0:
                     await asyncio.sleep(wait)
                 try:
-                    async with s.request(method, API + path, params=params, json=body, headers=headers) as r:
+                    url = path if path.startswith("http") else API + path
+                    async with s.request(method, url, params=params, json=body, headers=headers) as r:
                         self._last = time.monotonic()
                         if r.status == 404:
                             return None
@@ -232,6 +236,41 @@ class Scholar:
             if _matches(ref, p.get("title", "")):
                 return p
         return None
+
+    # ---- for the feed -----------------------------------------------------------
+    async def find_title(self, title: str) -> dict | None:
+        """A library paper on Semantic Scholar, by its title."""
+        if len(_norm(title)) < 12:
+            return None
+        res = await self._call("GET", "/paper/search/match", {"query": title[:300], "fields": "paperId,title,year,citationCount"})
+        for p in (res or {}).get("data", []) if isinstance(res, dict) else []:
+            if _matches(title, p.get("title", "")) and _matches(p.get("title", ""), title):
+                return p
+        return None
+
+    async def recommend(self, positive: list[str], negative: list[str], limit: int = 40) -> list[dict]:
+        """Recent papers like the positive examples and unlike the negative ones."""
+        res = await self._call(
+            "POST", f"{REC_API}/papers", {"fields": FEED_FIELDS, "limit": limit}, {"positivePaperIds": positive[:50], "negativePaperIds": negative[:50]}
+        )
+        return (res or {}).get("recommendedPapers", []) if isinstance(res, dict) else []
+
+    async def search_recent(self, query: str, since: str, limit: int = 15) -> list[dict]:
+        res = await self._call("GET", "/paper/search", {"query": query[:200], "publicationDateOrYear": f"{since}:", "fields": FEED_FIELDS, "limit": limit})
+        return (res or {}).get("data", []) if isinstance(res, dict) else []
+
+    async def citing(self, paper_id: str, limit: int = 40) -> list[dict]:
+        """Papers that cite this one, newest first, with whether the citation is influential."""
+        fields = "isInfluential,intents," + FEED_FIELDS
+        res = await self._call("GET", f"/paper/{paper_id}/citations", {"fields": fields, "limit": limit})
+        out = []
+        for c in (res or {}).get("data", []) if isinstance(res, dict) else []:
+            p = c.get("citingPaper") or {}
+            if p.get("paperId"):
+                p["_influential"] = bool(c.get("isInfluential"))
+                p["_intents"] = c.get("intents") or []
+                out.append(p)
+        return out
 
     # ---- open PDFs -----------------------------------------------------------
     async def download_pdf(self, url: str, dest_dir: Path, title: str) -> Path:

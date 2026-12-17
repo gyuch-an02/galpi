@@ -1,5 +1,5 @@
 // Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, CitationMarker, Folder, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, Folder, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
 
 export interface EngineInfo {
   port: number;
@@ -83,6 +83,11 @@ export const api = {
   refs: (sha: string, ns: number[]) => call<{ refs: ResolvedRef[] }>("POST", `/papers/${sha}/refs`, { ns }),
   addRef: (sha: string, n: number) => call<{ sha: string; path: string; already: boolean }>("POST", `/papers/${sha}/refs/${n}/add`, {}),
   citeExplain: (sha: string, ns: number[], sid: string | null) => call<{ ns: number[]; text: string }>("POST", `/papers/${sha}/cite-explain`, { ns, sid }),
+  feed: () => call<FeedView>("GET", "/feed"),
+  feedBuild: (force = false) => call<FeedView & { started: boolean }>("POST", "/feed/build", { force }),
+  feedKeywords: (keywords: string[]) => call<{ keywords: string[] }>("PUT", "/feed/keywords", { keywords }),
+  feedAction: (pid: string, action: "later" | "dismiss" | "undo" | "add") =>
+    call<{ ok?: boolean; sha?: string; path?: string; already?: boolean; folder?: number | null }>("POST", `/feed/${pid}`, { action }),
   s2Key: () => call<{ set: boolean }>("GET", "/settings/s2key"),
   setS2Key: (key: string | null) => call<{ set: boolean }>("PUT", "/settings/s2key", { key }),
   createFolder: (name: string, parent: number | null) => call<{ id: number }>("POST", "/folders", { name, parent }),

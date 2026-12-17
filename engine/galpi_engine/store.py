@@ -34,6 +34,19 @@ CREATE TABLE IF NOT EXISTS cache (
   value TEXT,
   created REAL
 );
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+CREATE TABLE IF NOT EXISTS feed (
+  paper_id TEXT PRIMARY KEY,
+  day TEXT,
+  rank INTEGER,
+  state TEXT,
+  data TEXT,
+  created REAL,
+  acted REAL
+);
 CREATE TABLE IF NOT EXISTS folders (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,
@@ -53,7 +66,7 @@ class Store:
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.executescript(SCHEMA)
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(papers)")}
-        for col, typ in (("progress", "REAL"), ("pages", "INTEGER"), ("folder", "INTEGER")):
+        for col, typ in (("progress", "REAL"), ("pages", "INTEGER"), ("folder", "INTEGER"), ("s2_id", "TEXT"), ("s2_checked", "REAL"), ("s2_cites", "INTEGER")):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE papers ADD COLUMN {col} {typ}")
         self.db.commit()
@@ -129,6 +142,77 @@ class Store:
         with self._lock:
             self.db.executemany("UPDATE papers SET folder=? WHERE sha=?", [(folder, sha) for sha in shas])
             self.db.commit()
+
+    # settings -------------------------------------------------------------
+    def setting(self, key: str, default=None):
+        r = self.db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+        return json.loads(r[0]) if r else default
+
+    def set_setting(self, key: str, value):
+        with self._lock:
+            self.db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?,?)", (key, json.dumps(value, ensure_ascii=False)))
+            self.db.commit()
+
+    # Semantic Scholar ids of library papers --------------------------------
+    def s2_rows(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT p.sha, p.title, p.folder, p.progress, p.opened, p.added, p.analysis_json IS NOT NULL, p.s2_id, p.s2_checked, p.s2_cites, "
+            "(SELECT COUNT(*) FROM messages m WHERE m.sha=p.sha AND m.role='user') FROM papers p"
+        ).fetchall()
+        keys = ["sha", "title", "folder", "progress", "opened", "added", "analyzed", "s2_id", "s2_checked", "s2_cites", "questions"]
+        return [dict(zip(keys, r)) for r in rows]
+
+    def set_s2(self, sha: str, s2_id: str | None, cites: int | None = None):
+        with self._lock:
+            self.db.execute("UPDATE papers SET s2_id=?, s2_checked=?, s2_cites=? WHERE sha=?", (s2_id, time.time(), cites, sha))
+            self.db.commit()
+
+    # feed -----------------------------------------------------------------
+    def feed_add(self, day: str, items: list[dict]):
+        with self._lock:
+            now = time.time()
+            for rank, it in enumerate(items):
+                self.db.execute(
+                    "INSERT OR IGNORE INTO feed(paper_id, day, rank, state, data, created) VALUES(?,?,?,?,?,?)",
+                    (it["paperId"], day, rank, "new", json.dumps(it, ensure_ascii=False), now),
+                )
+            self.db.commit()
+
+    def feed_rows(self, states: tuple[str, ...]) -> list[dict]:
+        q = f"SELECT paper_id, day, rank, state, data, acted FROM feed WHERE state IN ({','.join('?' * len(states))}) ORDER BY day DESC, rank ASC"
+        out = []
+        for pid, day, rank, state, data, acted in self.db.execute(q, states).fetchall():
+            d = json.loads(data)
+            d.update(day=day, rank=rank, state=state, acted=acted)
+            out.append(d)
+        return out
+
+    def feed_ids(self) -> set[str]:
+        return {r[0] for r in self.db.execute("SELECT paper_id FROM feed").fetchall()}
+
+    def feed_set_state(self, pid: str, state: str):
+        with self._lock:
+            self.db.execute("UPDATE feed SET state=?, acted=? WHERE paper_id=?", (state, time.time(), pid))
+            self.db.commit()
+
+    def feed_patch(self, pid: str, extra: dict):
+        with self._lock:
+            r = self.db.execute("SELECT data FROM feed WHERE paper_id=?", (pid,)).fetchone()
+            if r:
+                d = json.loads(r[0])
+                d.update(extra)
+                self.db.execute("UPDATE feed SET data=? WHERE paper_id=?", (json.dumps(d, ensure_ascii=False), pid))
+                self.db.commit()
+
+    def feed_expire(self, before_day: str) -> int:
+        """Papers nobody reacted to for a week leave the feed (they are not shown again)."""
+        with self._lock:
+            n = self.db.execute("UPDATE feed SET state='expired', acted=? WHERE state='new' AND day < ?", (time.time(), before_day)).rowcount
+            self.db.commit()
+            return n
+
+    def feed_days(self) -> set[str]:
+        return {r[0] for r in self.db.execute("SELECT DISTINCT day FROM feed").fetchall()}
 
     # folders --------------------------------------------------------------
     # Galpi's own folders for tidying the library. They never move or touch the PDF files.

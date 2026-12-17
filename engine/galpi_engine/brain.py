@@ -267,6 +267,15 @@ class FakeBrain:
         await asyncio.sleep(0.3)
         ids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
         heads = re.findall(r"^\- (s\d{4}) ", prompt, re.M)
+        if '"picks"' in json.dumps(schema):
+            cids = re.findall(r"^(C\d+)\. ", prompt, re.M)
+            return {
+                "profile": "예시 모드예요. Claude에 연결하면 라이브러리와 키워드로 추정한 관심사가 이 자리에 두세 문장으로 나와요.",
+                "picks": [
+                    {"id": c, "hook": f"(예시) {c} 논문이 무엇을 했는지 한 문장으로 여기에 나와요.", "reason": "(예시) 라이브러리의 어떤 논문과 이어지는지가 여기에 나와요.", "topic": "예시 주제", "explore": n % 5 == 4}
+                    for n, c in enumerate(cids[:10])
+                ],
+            }
         if '"ko"' in json.dumps(schema):
             return {"items": [{"id": i, "ko": f"(번역 예시) {i} 문장의 한국어 번역이에요."} for i in ids]}
         body = [i for i in ids if i not in heads]

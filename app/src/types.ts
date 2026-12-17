@@ -146,3 +146,38 @@ export interface ResolvedRef {
   error?: string;
   errorKind?: string;
 }
+
+export interface FeedSource {
+  kind: "similar" | "keyword" | "cites";
+  folder?: number | null;
+  folderName?: string | null;
+  keyword?: string;
+  of?: string;
+  ofSha?: string;
+  influential?: boolean;
+}
+
+/** A paper in the daily feed. */
+export interface FeedItem extends ScholarPaper {
+  date: string | null;
+  hook: string;
+  reason: string;
+  topic: string;
+  explore: boolean;
+  sources: FeedSource[];
+  day: string;
+  rank: number;
+  state: "new" | "later" | "dismissed" | "added" | "expired";
+  librarySha?: string;
+}
+
+export interface FeedView {
+  today: string;
+  items: FeedItem[];
+  later: FeedItem[];
+  keywords: string[];
+  profile: string;
+  status: { state: "idle" | "building" | "error"; step: string; progress: number; error: string | null; added?: number };
+  builtToday: boolean;
+  canBuild: boolean;
+}

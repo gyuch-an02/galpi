@@ -157,3 +157,28 @@ TRANSLATE_SCHEMA = {
         }
     },
 }
+
+
+FEED_SYSTEM = (
+    "You are a careful research librarian who picks new papers for one graduate researcher. "
+    "You judge papers only by the title, venue, date and abstract you are given, and never invent facts about them."
+)
+
+FEED_TASK = """Pick {n} papers for this reader's feed today from the candidates below.
+The reader's interests show in what they keep and read (LIBRARY, most engaged first), the keywords they typed, and what they saved or rejected from earlier feeds.
+Choose papers worth their reading time: a substantive contribution that connects to their work (a new method, dataset, result or careful critique) over thin or merely popular ones.
+Avoid near-duplicates of each other and of the library, and papers like the ones marked not interested. Prefer candidates with an abstract.
+About {explore} of the picks should be exploration: one step away from their interests, something they would plausibly not find on their own. Set explore=true for those.
+
+For each pick write, in plain Korean:
+- hook: one sentence on what the paper does or finds, concretely (method, data, a number if the abstract gives one). No hype.
+- reason: one sentence on why this reader in particular should read it, naming the library paper, folder or keyword it connects to and how (extends, challenges, applies the same method to, offers data for). Say nothing the abstract does not support.
+- topic: a short label (one to four words) of the interest area it belongs to.
+Also write profile: two or three Korean sentences describing the reader's interests as you infer them, so the reader can check them.
+Return the picks best first, using only the candidate ids given.
+
+READER
+{profile}
+
+CANDIDATES
+{candidates}"""

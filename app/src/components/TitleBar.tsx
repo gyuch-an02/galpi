@@ -19,6 +19,9 @@ export function TitleBar(props: {
   onClose: (sha: string) => void;
   onOpen: () => void;
   onLibrary: () => void;
+  home: "library" | "feed";
+  onFeed: () => void;
+  feedCount: number;
 }) {
   const { tabs, active, onSelect, onClose, onOpen } = props;
   return (
@@ -30,13 +33,25 @@ export function TitleBar(props: {
         <div
           role="tab"
           tabIndex={0}
-          aria-selected={active === null}
+          aria-selected={active === null && props.home === "library"}
           className="tab lib"
           onClick={props.onLibrary}
           onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && props.onLibrary()}
         >
           <Icon name="library" size={16} />
           <span className="label">라이브러리</span>
+        </div>
+        <div
+          role="tab"
+          tabIndex={0}
+          aria-selected={active === null && props.home === "feed"}
+          className="tab lib"
+          onClick={props.onFeed}
+          onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && props.onFeed()}
+        >
+          <Icon name="news" size={16} />
+          <span className="label">피드</span>
+          {props.feedCount > 0 && <span className="tab-count" aria-label={`새 논문 ${props.feedCount}편`}>{props.feedCount}</span>}
         </div>
         {tabs.map((t) => (
           <div

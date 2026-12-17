@@ -187,3 +187,82 @@ def test_resolve_and_add_ref(service, tmp_path, monkeypatch):
     assert len(service.library()) == 2
     text = asyncio.run(service.cite_explain(sha, [1], None))["text"]
     assert text
+
+
+def test_feed_builds_carries_over_and_expires(service, tmp_path, monkeypatch):
+    """Ten picks a day; papers left alone stay for a week and then leave; dismissed ones become negatives."""
+    import datetime as dt
+
+    from galpi_engine import feed as feedmod
+    from galpi_engine.scholar import Scholar
+
+    sha = service.open_paper(str(FIX))["sha"]
+    sch = Scholar(service.store, tmp_path / "key.txt")
+    service.scholar = sch
+    service.papers_dir = tmp_path / "papers"
+    seen_negatives = []
+    counter = {"n": 0}
+
+    def paper(i, title=None):
+        return {"paperId": f"P{i}", "title": title or f"A new study number {i} on synthetic lethality", "year": 2026,
+                "publicationDate": dt.date.today().isoformat(), "abstract": f"We show result {i}.", "authors": [{"name": "Kim"}],
+                "externalIds": {"ArXiv": f"2612.{i:05d}"}}
+
+    async def find_title(title):
+        return {"paperId": "LIB1", "title": title}
+
+    async def recommend(pos, neg, limit=40):
+        seen_negatives.append(list(neg))
+        counter["n"] += 1
+        base = counter["n"] * 100
+        return [paper(base + i) for i in range(25)]
+
+    async def search_recent(q, since, limit=15):
+        return [paper(900 + i, f"Keyword paper {i} about {q}") for i in range(5)]
+
+    async def citing(pid, limit=40):
+        return [dict(paper(800), _influential=True)]
+
+    for name, fn in (("find_title", find_title), ("recommend", recommend), ("search_recent", search_recent), ("citing", citing)):
+        monkeypatch.setattr(sch, name, fn)
+    service.feed.set_keywords(["CRISPR screen", "crispr screen", " "])
+    assert service.feed.keywords() == ["CRISPR screen"]
+
+    day = [dt.date(2026, 12, 10)]
+    monkeypatch.setattr(feedmod, "today", lambda: day[0])
+    assert asyncio.run(service.feed.build()) == 10
+    v = service.feed.view()
+    assert len(v["items"]) == 10 and v["profile"] and all(i["hook"] and i["reason"] for i in v["items"])
+
+    # react to two, leave the rest; the next day adds ten more on top of the eight left
+    first = v["items"]
+    asyncio.run(service.feed_action(first[0]["paperId"], "dismiss"))
+    asyncio.run(service.feed_action(first[1]["paperId"], "later"))
+    day[0] = dt.date(2026, 12, 11)
+    assert asyncio.run(service.feed.build()) == 10
+    assert first[0]["paperId"] in seen_negatives[-1]
+    v = service.feed.view()
+    new = [i for i in v["items"] if i["state"] == "new"]
+    assert len(new) == 18 and {i["day"] for i in new} == {"2026-12-10", "2026-12-11"}
+    assert [i["paperId"] for i in v["later"]] == [first[1]["paperId"]]
+    # nothing is recommended twice
+    ids = [i["paperId"] for i in new]
+    assert len(ids) == len(set(ids))
+
+    # a week later the untouched papers from the 10th are gone, the 'later' one stays
+    day[0] = dt.date(2026, 12, 17)
+    v = service.feed.view()
+    assert all(i["day"] >= "2026-12-11" for i in v["items"] if i["state"] == "new")
+    assert len(v["later"]) == 1
+
+    # adding a feed paper downloads it into the library
+    async def fake_download(url, dest, title):
+        dest.mkdir(parents=True, exist_ok=True)
+        p = dest / "feed paper.pdf"
+        p.write_bytes(FIX.read_bytes().replace(b"%%EOF", b"%%EOF\n% from the feed"))
+        return p
+
+    monkeypatch.setattr(sch, "download_pdf", fake_download)
+    res = asyncio.run(service.feed_action(v["later"][0]["paperId"], "add"))
+    assert not res["already"] and len(service.library()) == 2
+    assert sha in {p["sha"] for p in service.library()}

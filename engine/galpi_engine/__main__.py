@@ -94,6 +94,7 @@ def selftest():
     from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport  # noqa: F401
 
     from .brain import ClaudeBrain
+    from .feed import Feed  # noqa: F401
     from .refs import find_citations  # noqa: F401
     from .scholar import Scholar  # noqa: F401
 
