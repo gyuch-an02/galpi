@@ -1,9 +1,9 @@
-// Reading habits on the library's front: the streak, today's goal, today's section and recall,
-// plus the record (calendar and the week in numbers) and the recall session.
+// Reading habits on the library's front, folded into one band: today's goal, today's section and
+// recall (the streak lives in the title bar). Plus the record (calendar, the week in numbers) and recall.
 import { useEffect, useState } from "react";
 import { api } from "../engine";
 import type { Goal, ReviewItem, TodayPick, TodaySummary, WeekStats } from "../types";
-import { GMark, Icon, IconButton, Menu, useDismiss } from "../ui";
+import { Icon, IconButton, Menu, useDismiss, useFocusTrap } from "../ui";
 
 export const goalUnit = (g: Goal) => (g.kind === "section" ? "절" : g.kind === "minutes" ? "분" : "편");
 export const goalLabel = (g: Goal) =>
@@ -46,16 +46,10 @@ export function TodayPanel(props: {
           </div>
         </div>
       )}
-      <div className="today-row">
-        <button type="button" className={`streak ${met ? "met" : ""}`} onClick={props.onRecord} title="기록 보기">
-          <Icon name={met ? "fire_filled" : "fire"} size={22} />
-          <span className="streak-n">{s.streak.count}일 연속</span>
-          <span className="streak-sub">{met ? "오늘 목표를 채웠어요" : s.streak.count ? "오늘 채우면 이어져요" : "오늘부터 시작해요"}</span>
-        </button>
-
-        <div className="goal">
-          <div className="goal-top">
-            <span className="goal-name">{goalLabel(s.goal)}</span>
+      <div className="today-band">
+        <div className="tb-goal">
+          <div className="tb-goal-top">
+            <span className="tb-name">{goalLabel(s.goal)}</span>
             <div style={{ position: "relative" }}>
               <button type="button" className="goal-edit" aria-expanded={goalMenu} onClick={() => setGoalMenu((v) => !v)}>
                 바꾸기
@@ -92,62 +86,46 @@ export function TodayPanel(props: {
             </div>
           </div>
           <div className="goal-bar" aria-label={`${shown}/${s.goal.amount}${goalUnit(s.goal)}`}>
-            <span style={{ width: `${pct}%` }} />
+            <span style={{ transform: `scaleX(${pct / 100})` }} />
           </div>
-          <p className="goal-text">
-            {met ? "오늘 목표를 다 채웠어요." : `${shown}/${s.goal.amount}${goalUnit(s.goal)} ${s.goal.kind === "skim" ? "훑었어요" : "읽었어요"}.`}
-            {s.streak.freezes > 0 && ` 쉬는 날 카드가 ${s.streak.freezes}장 있어요.`}
-          </p>
+          <button type="button" className="tb-status" onClick={props.onRecord} title="읽기 기록 보기">
+            {met ? "오늘 목표를 채웠어요" : `${shown}/${s.goal.amount}${goalUnit(s.goal)} ${s.goal.kind === "skim" ? "훑었어요" : "읽었어요"}`}
+          </button>
         </div>
-      </div>
 
-      <div className="today-cards">
         {s.pick ? (
-          <div className={`pick ${s.pick.done ? "done" : ""}`}>
-            <p className="pick-label">오늘의 한 절{s.pick.done ? ", 다 읽었어요" : `, 약 ${s.pick.minutes}분`}</p>
-            <p className="pick-sec">{s.pick.secTitle}</p>
-            <p className="pick-paper">{s.pick.paperTitle}</p>
-            {s.pick.question && !s.pick.done && (
-              <p className="pick-q">
-                <GMark size={16} />
-                <span>{s.pick.question}</span>
-              </p>
-            )}
-            <div className="pick-actions">
+          <div className={`tb-pick ${s.pick.done ? "done" : ""}`}>
+            <p className="tb-label">오늘의 한 절{s.pick.done ? ", 다 읽었어요" : `, 약 ${s.pick.minutes}분`}</p>
+            <p className="tb-sec" title={`${s.pick.secTitle} · ${s.pick.paperTitle}`}>
+              {s.pick.secTitle}
+              <span>{s.pick.paperTitle}</span>
+            </p>
+            <div className="tb-actions">
               <button type="button" className="act primary-sm" onClick={() => props.onStart(s.pick!)}>
                 <Icon name="open" size={16} />
                 {s.pick.done ? "다시 열기" : s.pick.read > 0.05 ? "이어 읽기" : "읽기 시작"}
               </button>
-              {!s.pick.done && (
-                <button type="button" className="act" onClick={props.onReroll}>
-                  <Icon name="arrow_clockwise" size={16} />
-                  다른 절
-                </button>
-              )}
+              {!s.pick.done && <IconButton icon="arrow_clockwise" label="다른 절 고르기" size="sm" onClick={props.onReroll} />}
             </div>
           </div>
         ) : (
-          <div className="pick empty">
-            <p className="pick-label">오늘의 한 절</p>
-            <p className="pick-paper">라이브러리에 논문이 생기면, 오래 손대지 않은 논문에서 5분짜리 절을 골라 드려요.</p>
+          <div className="tb-pick">
+            <p className="tb-label">오늘의 한 절</p>
+            <p className="tb-sec">오래 손대지 않은 논문에서 5분짜리 절을 골라 드려요.</p>
           </div>
         )}
-        <div className={`recall ${s.reviewsDue ? "" : "none"}`}>
-          <p className="pick-label">다시 떠올리기</p>
-          {s.reviewsDue ? (
-            <>
-              <p className="pick-sec">떠올릴 질문 {s.reviewsDue}개</p>
-              <p className="pick-paper">읽은 논문의 핵심을 기억하고 있는지, 답을 보기 전에 먼저 떠올려 보세요.</p>
-              <div className="pick-actions">
-                <button type="button" className="act primary-sm" onClick={props.onReviews}>
-                  시작
-                </button>
-              </div>
-            </>
-          ) : (
-            <p className="pick-paper">핵심을 파악한 논문은 3일, 10일, 30일 뒤에 질문 하나로 다시 찾아와요.</p>
-          )}
-        </div>
+
+        {s.reviewsDue > 0 && (
+          <div className="tb-recall">
+            <p className="tb-label">다시 떠올리기</p>
+            <div className="tb-actions">
+              <span className="tb-sec">질문 {s.reviewsDue}개</span>
+              <button type="button" className="act primary-sm" onClick={props.onReviews}>
+                시작
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -189,9 +167,13 @@ function WeekTable({ week, last }: { week: WeekStats; last: WeekStats }) {
 
 export function RecordDialog({ summary: s, onClose }: { summary: TodaySummary; onClose: () => void }) {
   const ref = useDismiss(true, onClose);
+  useFocusTrap(ref);
   const first = new Date(s.calendar[0].day + "T00:00:00");
   const lead = (first.getDay() + 6) % 7; // Monday first
   const stateLabel = { met: "목표 채움", freeze: "쉬는 날 카드", rest: "주말 쉼", miss: "못 채움", today: "오늘" } as const;
+  // days before the first day with any reading are not misses: Galpi was not there yet
+  const firstUsed = s.calendar.findIndex((c) => c.state !== "miss");
+  const unused = firstUsed < 0 ? 0 : firstUsed;
   return (
     <div className="modal-back" role="presentation">
       <div ref={ref} className="modal record" role="dialog" aria-modal="true" aria-label="읽기 기록">
@@ -212,11 +194,17 @@ export function RecordDialog({ summary: s, onClose }: { summary: TodaySummary; o
           {Array.from({ length: lead }).map((_, i) => (
             <span key={`l${i}`} />
           ))}
-          {s.calendar.map((c) => (
-            <span key={c.day} className={`cal-d ${c.state}`} title={`${c.day} ${stateLabel[c.state]}`}>
-              {Number(c.day.slice(8))}
-            </span>
-          ))}
+          {s.calendar.map((c, i) =>
+            i < unused ? (
+              <span key={c.day} className="cal-d before" title={`${c.day} 갈피를 쓰기 전`}>
+                {Number(c.day.slice(8))}
+              </span>
+            ) : (
+              <span key={c.day} className={`cal-d ${c.state}`} title={`${c.day} ${stateLabel[c.state]}`}>
+                {Number(c.day.slice(8))}
+              </span>
+            ),
+          )}
         </div>
         <div className="cal-legend">
           <span>
@@ -231,6 +219,10 @@ export function RecordDialog({ summary: s, onClose }: { summary: TodaySummary; o
             <i className="cal-d rest" />
             주말 쉼
           </span>
+          <span>
+            <i className="cal-d miss" />
+            못 채움
+          </span>
         </div>
         <h3>이번 주와 지난주</h3>
         <WeekTable week={s.week} last={s.lastWeek} />
@@ -241,6 +233,7 @@ export function RecordDialog({ summary: s, onClose }: { summary: TodaySummary; o
 
 export function ReviewDialog(props: { onClose: () => void; onOpen: (sha: string, sid: string) => void; onDone: () => void }) {
   const ref = useDismiss(true, props.onClose);
+  useFocusTrap(ref);
   const [items, setItems] = useState<ReviewItem[] | null>(null);
   const [at, setAt] = useState(0);
   const [shown, setShown] = useState(false);
@@ -320,12 +313,17 @@ export function ReviewDialog(props: { onClose: () => void; onOpen: (sha: string,
 }
 
 export function Celebrate({ text, onDone }: { text: string; onDone: () => void }) {
+  const [leaving, setLeaving] = useState(false);
   useEffect(() => {
+    const a = setTimeout(() => setLeaving(true), 5800);
     const t = setTimeout(onDone, 6000);
-    return () => clearTimeout(t);
+    return () => {
+      clearTimeout(a);
+      clearTimeout(t);
+    };
   }, [onDone]);
   return (
-    <div className="celebrate" role="status">
+    <div className={`celebrate ${leaving ? "leaving" : ""}`} role="status">
       <Icon name="fire_filled" size={22} />
       <span>{text}</span>
     </div>

@@ -6,7 +6,7 @@ import type { Analysis, Facet, Message, OpenedPaper, ReadEvents, Scope, Session 
 import { Sidebar } from "./components/Sidebar";
 import { Desk, type CiteMark } from "./components/Desk";
 import { Assistant, type AskScope } from "./components/Assistant";
-import { Resizer } from "./ui";
+import { Resizer, useDismiss } from "./ui";
 import { QuizDialog, SessionBar } from "./components/Session";
 
 const ALL_ON: Record<Facet, boolean> = { result: true, method: true, novelty: true, limitation: true };
@@ -15,6 +15,8 @@ const ALL_ON: Record<Facet, boolean> = { result: true, method: true, novelty: tr
 const SIDE = { fallback: 256, min: 200, max: 440 };
 const ASST = { fallback: 392, min: 320, max: 720 };
 const DESK_MIN = 420;
+// Below this the paper gets cramped: the contents panel floats over it instead of taking its room.
+const DESK_COMFORT = 600;
 
 function loadPref<T>(key: string, fallback: T): T {
   try {
@@ -60,6 +62,25 @@ export function PaperView(props: {
   };
   // the room a panel may take: the window less the other panel, the gaps and the paper's share
   const roomFor = (body: HTMLElement, other: number) => body.clientWidth - other - DESK_MIN - 32;
+
+  // narrow windows: the contents panel becomes a drawer over the paper, and the assistant gives way
+  const [bodyW, setBodyW] = useState(0);
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setBodyW(el.clientWidth));
+    ro.observe(el);
+    setBodyW(el.clientWidth);
+    return () => ro.disconnect();
+  }, []);
+  const narrow = bodyW > 0 && bodyW - sideW - asstW - 24 < DESK_COMFORT;
+  const asstShown = narrow ? Math.max(ASST.min, Math.min(asstW, bodyW - DESK_COMFORT - 16)) : asstW;
+  const [drawer, setDrawer] = useState(false);
+  useEffect(() => {
+    if (!narrow) setDrawer(false);
+  }, [narrow]);
+  const drawerRef = useDismiss(narrow && drawer, () => setDrawer(false));
+  const showSide = narrow ? drawer : sidebarOpen;
   const [hoverCite, setHoverCite] = useState<CiteMark | null>(null);
   const [jump, setJump] = useState<{ id: string; n: number; read: boolean } | null>(null);
   const [pickMode, setPickMode] = useState(false);
@@ -234,10 +255,11 @@ export function PaperView(props: {
   return (
     <div
       ref={bodyRef}
-      className={`body ${sidebarOpen ? "" : "no-side"}`}
-      style={{ "--side-w": `${sideW}px`, "--asst-w": `${asstW}px` } as React.CSSProperties}
+      className={`body ${narrow ? "narrow" : sidebarOpen ? "" : "no-side"}`}
+      style={{ "--side-w": `${sideW}px`, "--asst-w": `${asstShown}px` } as React.CSSProperties}
     >
-      {sidebarOpen && (
+      {showSide && (
+        <SideWrap narrow={narrow} drawerRef={drawerRef}>
         <Sidebar
           idx={idx}
           analysis={analysis}
@@ -252,11 +274,15 @@ export function PaperView(props: {
               return n;
             })
           }
-          onJumpSentence={jumpTo}
+          onJumpSentence={(id, read) => {
+            jumpTo(id, read);
+            if (narrow) setDrawer(false);
+          }}
           footer={props.footer}
         />
+        </SideWrap>
       )}
-      {sidebarOpen && (
+      {!narrow && sidebarOpen && (
         <Resizer
           label="목차 패널 폭"
           host={() => bodyRef.current}
@@ -287,8 +313,8 @@ export function PaperView(props: {
           setSectionSummary(id);
           setTab("요약");
         }}
-        sidebarOpen={sidebarOpen}
-        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        sidebarOpen={showSide}
+        onToggleSidebar={() => (narrow ? setDrawer((v) => !v) : setSidebarOpen((v) => !v))}
         onOpenPaper={props.onOpenPaper}
         overlay={overlay}
       />
@@ -296,9 +322,9 @@ export function PaperView(props: {
         label="도우미 패널 폭"
         host={() => bodyRef.current}
         cssVar="--asst-w"
-        width={asstW}
+        width={asstShown}
         min={ASST.min}
-        max={(b) => Math.min(ASST.max, roomFor(b, sidebarOpen ? sideW : 0))}
+        max={(b) => Math.min(ASST.max, roomFor(b, !narrow && sidebarOpen ? sideW : 0))}
         grow={-1}
         fallback={ASST.fallback}
         onCommit={commitAsst}
@@ -352,6 +378,16 @@ export function PaperView(props: {
           onEvidence={(sid) => jumpTo(sid, false)}
         />
       )}
+    </div>
+  );
+}
+
+/** In a narrow window the contents panel floats over the paper as a drawer. */
+function SideWrap(props: { narrow: boolean; drawerRef: React.RefObject<HTMLDivElement | null>; children: React.ReactNode }) {
+  if (!props.narrow) return <>{props.children}</>;
+  return (
+    <div ref={props.drawerRef} className="side-drawer" role="dialog" aria-label="목차">
+      {props.children}
     </div>
   );
 }

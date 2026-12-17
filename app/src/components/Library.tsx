@@ -728,11 +728,6 @@ export function Library(props: {
                           </span>
                           {p.level > 0 && (
                             <span className={`item level l${p.level}`} title="훑어봄, 핵심 파악, 정독 순으로 올라가요">
-                              <span className="steps" aria-hidden="true">
-                                <i />
-                                <i />
-                                <i />
-                              </span>
                               {LEVELS[p.level]}
                               {p.skimDone && p.level === 1 ? ", 훑고 끝" : ""}
                             </span>

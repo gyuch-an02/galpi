@@ -6,6 +6,7 @@ import { autostartEnabled, loadNotify, notify, saveNotify, setAutostart, type No
 import type { UpdateInfo } from "../lib/updater";
 import { api, isTauri } from "../engine";
 import { openExternal } from "../lib/open";
+import { applyPageTone, loadPageTone, type PageTone } from "../lib/pagetone";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -55,7 +56,7 @@ export function Sidebar(props: {
     <aside className="sidebar" aria-label="논문 탐색">
       <div className="scroll">
         <div className="paper">
-          <h1>{idx.map.title || "제목 없는 논문"}</h1>
+          <h1 title={idx.map.title || undefined}>{idx.map.title || "제목 없는 논문"}</h1>
         </div>
         <div className="toc-head">
           <h2 className="side-head">목차</h2>
@@ -250,6 +251,7 @@ export function SideFooter(props: {
               </button>
             ))}
           </div>
+          <PageToneSetting />
           <NotifySettings />
           <h3 style={{ marginTop: 4 }}>Claude 계정</h3>
           <p className="line" style={{ margin: 0 }}>
@@ -389,6 +391,38 @@ function NotifySettings() {
       >
         알림 미리 보기
       </button>
+    </>
+  );
+}
+
+/** How PDF pages look in the dark theme. */
+function PageToneSetting() {
+  const [tone, setTone] = useState<PageTone>(loadPageTone);
+  return (
+    <>
+      <h3 style={{ marginTop: 4 }}>밤 모드의 PDF 페이지</h3>
+      <div className="seg" role="radiogroup" aria-label="밤 모드의 PDF 페이지">
+        {(
+          [
+            ["plain", "원본"],
+            ["soft", "은은하게"],
+            ["invert", "어둡게 반전"],
+          ] as const
+        ).map(([k, l]) => (
+          <button
+            key={k}
+            type="button"
+            role="radio"
+            aria-checked={tone === k}
+            onClick={() => {
+              setTone(k);
+              applyPageTone(k);
+            }}
+          >
+            {l}
+          </button>
+        ))}
+      </div>
     </>
   );
 }

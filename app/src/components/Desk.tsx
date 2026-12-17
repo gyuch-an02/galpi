@@ -133,7 +133,7 @@ export function Desk(props: {
   useLayoutEffect(() => {
     if (scale !== null || !scroller.current) return;
     const w = scroller.current.clientWidth - 48;
-    setScale(Math.min(1.6, Math.max(0.6, w / maxW)));
+    setScale(Math.min(1.6, Math.max(0.8, w / maxW)));
   }, [scale, maxW]);
   const s = scale ?? 1;
   const offsets = useMemo(() => {
@@ -175,35 +175,74 @@ export function Desk(props: {
     return () => clearTimeout(t);
   }, [scale, doc, props.initialSid, scrollToSentence]);
 
-  // keep the reading line in place while zooming
-  const anchor = useRef<{ page: number; pt: number; frac: number } | null>(null);
+  // keep a point of the paper in place while zooming: the reading line, or the pointer when pinching
+  const anchor = useRef<{ page: number; pt: number; frac: number; x?: number; ratio?: number } | null>(null);
+  const pagesRef = useRef<HTMLDivElement>(null);
   const zoomTo = useCallback(
-    (next: number) => {
+    (next: number, at?: { x: number; y: number }) => {
       const el = scroller.current;
+      const target = Math.min(3, Math.max(0.5, Math.round(next * 100) / 100));
       if (el && scale) {
-        const line = el.scrollTop + el.clientHeight * 0.3;
+        const frac = at ? at.y / el.clientHeight : 0.3;
+        const line = el.scrollTop + el.clientHeight * frac;
         const p = pageAt(line);
-        anchor.current = { page: p, pt: (line - offsets[p]) / scale, frac: 0.3 };
+        anchor.current = { page: p, pt: (line - offsets[p]) / scale, frac, x: at?.x, ratio: target / scale };
       }
-      setScale(Math.min(3, Math.max(0.5, Math.round(next * 100) / 100)));
+      setScale(target);
     },
     [scale, pageAt, offsets],
   );
   useLayoutEffect(() => {
     const a = anchor.current;
     const el = scroller.current;
+    // a pinch shows its zoom as a transform until the pages are drawn at the new size
+    if (pagesRef.current) pagesRef.current.style.transform = "";
     if (!a || !el) return;
     anchor.current = null;
     el.scrollTop = offsets[a.page] + a.pt * s - el.clientHeight * a.frac;
+    if (a.x !== undefined && a.ratio) el.scrollLeft = (el.scrollLeft + a.x) * a.ratio - a.x;
   }, [offsets, s]);
 
+  // Pinch (the touchpad sends it as Ctrl+wheel) and Ctrl+mouse wheel. While the fingers move, the
+  // pages follow them as a transform around the pointer; once they rest, the pages are drawn again
+  // at the new size, with the same spot under the pointer.
+  const pinch = useRef<{ factor: number; x: number; y: number; timer: number } | null>(null);
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      zoomTo((scale ?? 1) * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
+      const cur = scale ?? 1;
+      const box = el.getBoundingClientRect();
+      const x = e.clientX - box.left;
+      const y = e.clientY - box.top;
+      // a touchpad sends many small steps; a mouse wheel sends one notch of about 100
+      const step = Math.abs(e.deltaY) < 50 && e.deltaMode === 0 ? Math.exp(-e.deltaY / 100) : e.deltaY < 0 ? 1.1 : 1 / 1.1;
+      const pages = pagesRef.current;
+      let g = pinch.current;
+      if (!g) {
+        // the point the pages grow around is fixed when the gesture starts, before any transform
+        g = { factor: 1, x, y, timer: 0 };
+        if (pages) {
+          const pb = pages.getBoundingClientRect();
+          pages.style.transformOrigin = `${e.clientX - pb.left}px ${e.clientY - pb.top}px`;
+        }
+      }
+      g.factor = Math.min(3 / cur, Math.max(0.5 / cur, g.factor * step));
+      window.clearTimeout(g.timer);
+      pinch.current = g;
+      if (pages) pages.style.transform = `scale(${g.factor})`;
+      g.timer = window.setTimeout(() => {
+        const done = pinch.current;
+        pinch.current = null;
+        if (!done) return;
+        if (Math.abs(done.factor - 1) < 0.01) {
+          if (pagesRef.current) pagesRef.current.style.transform = "";
+          return;
+        }
+        zoomTo(cur * done.factor, { x: done.x, y: done.y });
+      }, 160);
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
@@ -214,6 +253,7 @@ export function Desk(props: {
   const jumping = useRef(false);
   const onReadingRef = useRef(props.onReading);
   onReadingRef.current = props.onReading;
+  const settleRef = useRef<() => void>(() => {});
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
@@ -226,6 +266,7 @@ export function Desk(props: {
       if (b > top - 900 && a < bottom + 900) vis.add(i);
     });
     setVisible((old) => (old.size === vis.size && [...vis].every((v) => old.has(v)) ? old : vis));
+    settleRef.current();
     const line = top + el.clientHeight * 0.3;
     const p = pageAt(line);
     setPageNo(p);
@@ -255,9 +296,82 @@ export function Desk(props: {
     onScroll();
   }, [offsets, onScroll]);
 
+  // ---- coming back after a jump ----------------------------------------------------
+  // Before a jump (contents, a cited sentence, search, translation) the spot on screen is kept,
+  // so Alt+←, the mouse's back button or the chip on the desk return to it; Alt+→ goes forward again.
+  type Spot = { page: number; pt: number };
+  const backStack = useRef<Spot[]>([]);
+  const fwdStack = useRef<Spot[]>([]);
+  const lastJump = useRef(0);
+  const [backN, setBackN] = useState(0);
+  const spotNow = useCallback((): Spot | null => {
+    const el = scroller.current;
+    if (!el || !offsets.length) return null;
+    const p = pageAt(el.scrollTop);
+    return { page: p, pt: (el.scrollTop - offsets[p]) / s };
+  }, [pageAt, offsets, s]);
+  const spotY = useCallback((sp: Spot) => (offsets[sp.page] ?? 0) + sp.pt * s, [offsets, s]);
+  const remember = useCallback(() => {
+    const el = scroller.current;
+    const sp = spotNow();
+    if (!el || !sp) return;
+    lastJump.current = Date.now();
+    const top = backStack.current[backStack.current.length - 1];
+    if (top && Math.abs(spotY(top) - spotY(sp)) < el.clientHeight * 0.5) return;
+    backStack.current = [...backStack.current, sp].slice(-20);
+    fwdStack.current = [];
+    setBackN(backStack.current.length);
+  }, [spotNow, spotY]);
+  const travel = useCallback(
+    (dir: "back" | "forward") => {
+      const from = dir === "back" ? backStack : fwdStack;
+      const to = dir === "back" ? fwdStack : backStack;
+      const sp = from.current.pop();
+      const el = scroller.current;
+      if (!sp || !el) return;
+      const here = spotNow();
+      if (here) to.current.push(here);
+      lastJump.current = Date.now();
+      el.scrollTo({ top: spotY(sp), behavior: "auto" });
+      setBackN(backStack.current.length);
+    },
+    [spotNow, spotY],
+  );
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      e.preventDefault();
+      travel(e.key === "ArrowLeft" ? "back" : "forward");
+    };
+    // the mouse's side buttons
+    const mouse = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      travel(e.button === 3 ? "back" : "forward");
+    };
+    window.addEventListener("keydown", key);
+    window.addEventListener("mouseup", mouse);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("mouseup", mouse);
+    };
+  }, [travel]);
+  // scrolling back to the kept spot by hand counts as coming back
+  const settleBack = useCallback(() => {
+    const el = scroller.current;
+    const top = backStack.current[backStack.current.length - 1];
+    if (!el || !top || Date.now() - lastJump.current < 1200) return;
+    if (Math.abs(spotY(top) - el.scrollTop) < el.clientHeight * 0.25) {
+      backStack.current = backStack.current.slice(0, -1);
+      setBackN(backStack.current.length);
+    }
+  }, [spotY]);
+  settleRef.current = settleBack;
+
   // ---- jumps from the sidebar and the chat --------------------------------------
   useEffect(() => {
     if (!props.jump) return;
+    remember();
     // a jump from the contents moves the bookmark; a look at a cited sentence does not
     jumping.current = true;
     window.clearTimeout(saveTimer.current);
@@ -375,6 +489,7 @@ export function Desk(props: {
   const goFind = (d: number) => {
     if (!matches.length) return;
     const i = findAt < 0 ? (d < 0 ? matches.length - 1 : 0) : (findAt + d + matches.length) % matches.length;
+    if (findAt < 0) remember();
     setFindAt(i);
     scrollToSentence(matches[i], 0.35);
   };
@@ -672,6 +787,7 @@ export function Desk(props: {
         left={Math.max(8, Math.min(r[1] * s - 24, pw * s - width - 8))}
         top={upward ? undefined : r[4] * s + 8}
         bottom={upward ? ph * s - r[2] * s + 8 : undefined}
+        origin={`${Math.round(((r[1] + r[3]) / 2) * s - Math.max(8, Math.min(r[1] * s - 24, pw * s - width - 8)))}px ${upward ? "100%" : "0"}`}
         onClose={() => setRefPop(null)}
         onOpenPaper={props.onOpenPaper}
       />
@@ -703,8 +819,15 @@ export function Desk(props: {
   return (
     <main className="desk" aria-label="논문">
       {props.overlay}
+      {backN > 0 && (
+        <button type="button" className="back-chip" onClick={() => travel("back")} title="Alt+← 또는 마우스 뒤로 버튼">
+          <Icon name="arrow_back" size={16} />
+          읽던 곳으로
+          <kbd>Alt ←</kbd>
+        </button>
+      )}
       <div className="dtool" role="toolbar" aria-label="보기 도구">
-        <IconButton icon="panel_left" label={props.sidebarOpen ? "목차 접기" : "목차 펴기"} onClick={props.onToggleSidebar} />
+        <IconButton icon="panel_left" label={props.sidebarOpen ? "목차 접기" : "목차 펴기"} aria-expanded={props.sidebarOpen} onClick={props.onToggleSidebar} />
         <span className="sep" aria-hidden="true" />
         <IconButton icon="zoom_out" label="축소" onClick={() => zoomTo(s - 0.1)} />
         <button type="button" className="num" style={{ minWidth: 46 }} title="폭에 맞추기" onClick={() => setScale(null)}>
@@ -837,7 +960,7 @@ export function Desk(props: {
 
       <div className="scroller" ref={scroller} onScroll={onScroll}>
         {scale !== null && (
-          <div className="pages">
+          <div className="pages" ref={pagesRef}>
             {pages.map(([pw, ph], p) => (
               <div key={p} className="page" style={{ width: pw * s, height: ph * s }}>
                 <PageCanvas doc={doc} page={p} scale={s} active={visible.has(p)} />
@@ -874,7 +997,10 @@ export function Desk(props: {
                     onMouseLeave={() => setTrHover(null)}
                     onFocus={() => setTrHover(id)}
                     onBlur={() => setTrHover(null)}
-                    onClick={() => scrollToSentence(id, 0.35)}
+                    onClick={() => {
+                      remember();
+                      scrollToSentence(id, 0.35);
+                    }}
                   >
                     {tr.items?.get(id) ?? idx.byId.get(id)?.text}
                   </button>

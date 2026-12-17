@@ -1,9 +1,10 @@
 // Figures of a paper: a strip to swipe through (up to ten), and a full-window view on click.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FigureInfo } from "../types";
-import { Icon, IconButton } from "../ui";
+import { Icon, IconButton, useFocusTrap } from "../ui";
+import { reducedMotion } from "../lib/motion";
 
-export function FigureStrip(props: { figs: FigureInfo[]; src: (f: FigureInfo) => string; onOpen: (i: number) => void }) {
+export function FigureStrip(props: { figs: FigureInfo[]; src: (f: FigureInfo) => string; onOpen: (i: number, from: HTMLElement | null) => void }) {
   const { figs } = props;
   const strip = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(0);
@@ -11,7 +12,7 @@ export function FigureStrip(props: { figs: FigureInfo[]; src: (f: FigureInfo) =>
     const el = strip.current;
     if (!el) return;
     const n = Math.max(0, Math.min(figs.length - 1, i));
-    el.scrollTo({ left: n * el.clientWidth, behavior: "smooth" });
+    el.scrollTo({ left: n * el.clientWidth, behavior: reducedMotion() ? "auto" : "smooth" });
   };
   return (
     <div className="figs">
@@ -25,7 +26,7 @@ export function FigureStrip(props: { figs: FigureInfo[]; src: (f: FigureInfo) =>
           }}
         >
           {figs.map((f, i) => (
-            <button key={f.file} type="button" className="fig-slide" aria-label={`그림 ${i + 1} 크게 보기`} onClick={() => props.onOpen(i)}>
+            <button key={f.file} type="button" className="fig-slide" aria-label={`그림 ${i + 1} 크게 보기`} onClick={(e) => props.onOpen(i, e.currentTarget.querySelector("img"))}>
               <img src={props.src(f)} alt={f.caption || `그림 ${i + 1}`} loading="lazy" draggable={false} />
             </button>
           ))}
@@ -60,9 +61,10 @@ export function FigureStrip(props: { figs: FigureInfo[]; src: (f: FigureInfo) =>
   );
 }
 
-export function FigureViewer(props: { figs: FigureInfo[]; start: number; src: (f: FigureInfo) => string; title: string; onClose: () => void }) {
-  const { figs, onClose } = props;
+export function FigureViewer(props: { figs: FigureInfo[]; start: number; src: (f: FigureInfo) => string; title: string; onClose: (at: number) => void }) {
+  const { figs } = props;
   const [at, setAt] = useState(props.start);
+  const onClose = useCallback(() => props.onClose(at), [props, at]);
   const go = useCallback((d: number) => setAt((x) => Math.max(0, Math.min(figs.length - 1, x + d))), [figs.length]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -74,8 +76,10 @@ export function FigureViewer(props: { figs: FigureInfo[]; start: number; src: (f
     return () => window.removeEventListener("keydown", key);
   }, [go, onClose]);
   const f = figs[at];
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box);
   return (
-    <div className="viewer" role="dialog" aria-modal="true" aria-label={`${props.title} 그림`} onClick={onClose}>
+    <div ref={box} className="viewer" role="dialog" aria-modal="true" aria-label={`${props.title} 그림`} onClick={onClose}>
       <div className="viewer-top" onClick={(e) => e.stopPropagation()}>
         <span className="viewer-title">{props.title}</span>
         <span className="viewer-count">
@@ -89,7 +93,7 @@ export function FigureViewer(props: { figs: FigureInfo[]; start: number; src: (f
             <Icon name="chevron_down" size={22} />
           </button>
         )}
-        <img src={props.src(f)} alt={f.caption || `그림 ${at + 1}`} onClick={(e) => e.stopPropagation()} draggable={false} />
+        <img src={props.src(f)} alt={f.caption || `그림 ${at + 1}`} onClick={(e) => e.stopPropagation()} draggable={false} style={{ viewTransitionName: "fig" }} />
         {at < figs.length - 1 && (
           <button type="button" className="viewer-nav next" aria-label="다음 그림" onClick={(e) => (e.stopPropagation(), go(1))}>
             <Icon name="chevron_down" size={22} />

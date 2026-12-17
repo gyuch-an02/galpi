@@ -1,11 +1,13 @@
 // The feed: about ten new papers a day, picked from the library and the reader's keywords.
 // Papers left without a reaction stay for a week, then leave.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { api } from "../engine";
 import { openExternal } from "../lib/open";
 import type { FeedItem, FeedView, FigureInfo } from "../types";
 import { GMark, Icon } from "../ui";
 import { FigureStrip, FigureViewer } from "./Figures";
+import { EASE_OUT, reducedMotion } from "../lib/motion";
 
 type Pane = "today" | "later";
 
@@ -47,12 +49,32 @@ function FeedCard(props: {
   busy: boolean;
   onAct: (it: FeedItem, action: "later" | "dismiss" | "undo" | "add") => void;
   onOpen: (it: FeedItem) => void;
-  onFigure: (it: FeedItem, figs: FigureInfo[], i: number) => void;
+  onFigure: (it: FeedItem, figs: FigureInfo[], i: number, from: HTMLElement | null) => void;
   figSrc: FigSrc;
   note?: string;
+  current: boolean;
+  register: (el: HTMLElement | null) => void;
+  onFocusCard: () => void;
 }) {
   const { item: p, pane } = props;
   const [open, setOpen] = useState(false);
+  // when the card turns into the short "not interested" line (or back), its height eases between
+  // the two instead of jumping, so the cards below slide up rather than teleport
+  const el = useRef<HTMLElement | null>(null);
+  const ref = (node: HTMLElement | null) => {
+    el.current = node;
+    props.register(node);
+  };
+  const shown = useRef(p.state);
+  useLayoutEffect(() => {
+    const node = el.current;
+    if (!node || shown.current === p.state) return;
+    shown.current = p.state;
+    const from = Number(node.dataset.h || 0);
+    delete node.dataset.h;
+    if (!from || reducedMotion()) return;
+    node.animate([{ height: `${from}px`, overflow: "hidden" }, { height: `${node.offsetHeight}px`, overflow: "hidden" }], { duration: 240, easing: EASE_OUT });
+  }, [p.state]);
   const [figs, setFigs] = useState<FigureInfo[] | undefined>(p.figures);
   useEffect(() => {
     if (figs !== undefined || p.state === "dismissed") return;
@@ -67,7 +89,7 @@ function FeedCard(props: {
   }, [p.paperId, p.state, figs]);
   if (p.state === "dismissed") {
     return (
-      <article className="feed-card gone">
+      <article ref={ref} className="feed-card gone">
         <p>
           ‘{p.title}’을 관심 없음으로 표시했어요. 비슷한 논문은 덜 보여 드릴게요.
         </p>
@@ -79,7 +101,11 @@ function FeedCard(props: {
   }
   const meta = [p.venue, longDate(p.date, p.year)].filter(Boolean).join(", ");
   return (
-    <article className={`feed-card ${p.explore ? "explore" : ""}`}>
+    <article
+      ref={ref}
+      className={`feed-card ${p.explore ? "explore" : ""} ${props.current ? "current" : ""}`}
+      onPointerDown={props.onFocusCard}
+    >
       <div className="fc-top">
         {p.topic && <span className="topic">{p.topic}</span>}
         {p.explore && <span className="topic far">조금 먼 논문</span>}
@@ -87,15 +113,15 @@ function FeedCard(props: {
       </div>
       <h2>{p.title}</h2>
       {authorsOf(p) && <p className="authors">{authorsOf(p)}</p>}
-      {figs && figs.length > 0 && props.figSrc && (
-        <FigureStrip figs={figs} src={(f) => props.figSrc!(p.paperId, f.file)} onOpen={(i) => props.onFigure(p, figs, i)} />
-      )}
       {p.hook && <p className="hook">{p.hook}</p>}
       {p.reason && (
         <p className="reason">
           <GMark size={16} />
           <span>{p.reason}</span>
         </p>
+      )}
+      {figs && figs.length > 0 && props.figSrc && (
+        <FigureStrip figs={figs} src={(f) => props.figSrc!(p.paperId, f.file)} onOpen={(i, from) => props.onFigure(p, figs, i, from)} />
       )}
       {p.abstract && (
         <div className="abstract">
@@ -114,26 +140,26 @@ function FeedCard(props: {
             열기
           </button>
         ) : p.pdf ? (
-          <button type="button" className="act primary-sm" disabled={props.busy} onClick={() => props.onAct(p, "add")}>
+          <button type="button" className="act primary-sm" title="라이브러리에 추가 (A)" aria-keyshortcuts="A" disabled={props.busy} onClick={() => props.onAct(p, "add")}>
             <Icon name="document_add" size={16} />
             {props.busy ? "받는 중이에요" : "라이브러리에 추가"}
           </button>
         ) : null}
         {pane === "today" && p.state === "new" && (
-          <button type="button" className="act" onClick={() => props.onAct(p, "later")}>
+          <button type="button" className="act" title="나중에 (L)" aria-keyshortcuts="L" onClick={() => props.onAct(p, "later")}>
             <Icon name="bookmark" size={16} />
             나중에
           </button>
         )}
         {p.state !== "added" && (
-          <button type="button" className="act" onClick={() => props.onAct(p, "dismiss")}>
+          <button type="button" className="act" title={`${pane === "later" ? "빼기" : "관심 없음"} (X)`} aria-keyshortcuts="X" onClick={() => props.onAct(p, "dismiss")}>
             <Icon name="thumb_dislike" size={16} />
             {pane === "later" ? "빼기" : "관심 없음"}
           </button>
         )}
         <span className="grow" />
         {(p.web || p.s2) && (
-          <button type="button" className="act" onClick={() => openExternal((p.web || p.s2)!)}>
+          <button type="button" className="act" title="논문 보기 (O)" aria-keyshortcuts="O" onClick={() => openExternal((p.web || p.s2)!)}>
             <Icon name="open" size={16} />
             논문 보기
           </button>
@@ -195,8 +221,47 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
       }
     } finally {
       setBusy(null);
-      load();
+      await load();
     }
+  };
+
+  // cards that leave the list (to "later", or out of it) fold away first, then go
+  const cards = useRef(new Map<string, HTMLElement>());
+  const [leaving, setLeaving] = useState<Set<string>>(new Set());
+  const react = (it: FeedItem, action: "later" | "dismiss" | "undo" | "add") => {
+    const node = cards.current.get(it.paperId);
+    // the keyboard moves on to the next card when this one is set aside
+    if ((action === "later" || action === "dismiss") && cur === it.paperId) {
+      const list = items.filter((i) => i.state !== "dismissed");
+      const at = list.findIndex((i) => i.paperId === it.paperId);
+      setCur(list[at + 1]?.paperId ?? list[at - 1]?.paperId ?? null);
+    }
+    const goesAway = action === "later" || (action === "dismiss" && pane === "later");
+    if (!goesAway) {
+      // the card changes in place; remember its height so the change can ease
+      if (node && (action === "dismiss" || action === "undo")) node.dataset.h = String(node.offsetHeight);
+      return act(it, action);
+    }
+    const finish = async () => {
+      setLeaving((s) => new Set(s).add(it.paperId));
+      await act(it, action);
+      setLeaving((s) => {
+        const n = new Set(s);
+        n.delete(it.paperId);
+        return n;
+      });
+    };
+    if (!node || reducedMotion()) return finish();
+    node.style.overflow = "hidden";
+    node
+      .animate(
+        [
+          { height: `${node.offsetHeight}px`, opacity: 1 },
+          { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px" },
+        ],
+        { duration: 220, easing: EASE_OUT, fill: "forwards" },
+      )
+      .finished.then(finish);
   };
 
   const saveKeywords = async (words: string[]) => {
@@ -218,7 +283,72 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
     }
   };
 
-  const items = view ? (pane === "today" ? view.items : view.later) : [];
+  const items = (view ? (pane === "today" ? view.items : view.later) : []).filter((i) => !leaving.has(i.paperId));
+
+  // The figure viewer grows out of the thumbnail that was clicked and shrinks back into it
+  // (a view transition between the two images, which share one name for the moment).
+  type Viewer = { item: FeedItem; figs: FigureInfo[]; i: number };
+  const morph = (change: () => void, from: HTMLElement | null) => {
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
+    if (!doc.startViewTransition || !from || reducedMotion()) return change();
+    from.style.viewTransitionName = "fig";
+    return doc.startViewTransition(() => {
+      from.style.viewTransitionName = "";
+      flushSync(change);
+    });
+  };
+  const openViewer = (v: Viewer, from: HTMLElement | null) => morph(() => setViewer(v), from);
+  const closeViewer = (at: number) => {
+    const v = viewer;
+    const card = v ? cards.current.get(v.item.paperId) : null;
+    const strip = card?.querySelector<HTMLElement>(".fig-strip");
+    const thumb = card?.querySelectorAll<HTMLElement>(".fig-slide img")[at] ?? null;
+    // only morph back into the thumbnail that is showing in its strip
+    const showing = strip && Math.round(strip.scrollLeft / Math.max(strip.clientWidth, 1)) === at;
+    const doc = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
+    if (!doc.startViewTransition || !thumb || !showing || reducedMotion()) return setViewer(null);
+    const t = doc.startViewTransition(() => {
+      flushSync(() => setViewer(null));
+      thumb.style.viewTransitionName = "fig";
+    });
+    t.finished.finally(() => (thumb.style.viewTransitionName = ""));
+  };
+
+  // the keyboard: J and K move between cards, A adds, L keeps for later, X passes, O opens
+  const [cur, setCur] = useState<string | null>(null);
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  keyRef.current = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || viewer) return;
+    if ((e.target as HTMLElement).closest?.("input, textarea, select, [contenteditable='true']")) return;
+    const list = items.filter((i) => i.state !== "dismissed");
+    if (!list.length) return;
+    const at = list.findIndex((i) => i.paperId === cur);
+    const k = e.key.toLowerCase();
+    const go = (i: number) => {
+      const it = list[Math.min(list.length - 1, Math.max(0, i))];
+      setCur(it.paperId);
+      cards.current.get(it.paperId)?.scrollIntoView({ block: "start" });
+    };
+    if (k === "j") return e.preventDefault(), go(at < 0 ? 0 : at + 1);
+    if (k === "k") return e.preventDefault(), go(at < 0 ? 0 : at - 1);
+    const it = at >= 0 ? list[at] : null;
+    if (!it) return;
+    if (k === "a" && it.pdf && it.state !== "added") react(it, "add");
+    else if (k === "l" && pane === "today" && it.state === "new") react(it, "later");
+    else if (k === "x" && it.state !== "added") react(it, "dismiss");
+    else if (k === "o") {
+      const sha = it.librarySha || notes[`sha:${it.paperId}`];
+      if (it.state === "added" && sha) props.onOpenPaper({ sha });
+      else if (it.web || it.s2) openExternal((it.web || it.s2)!);
+      else return;
+    } else return;
+    e.preventDefault();
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   const groups: { day: string; items: FeedItem[] }[] = [];
   for (const it of items) {
     const g = groups[groups.length - 1];
@@ -301,7 +431,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
               <h1>{pane === "today" ? "오늘의 논문" : "나중에 볼 논문"}</h1>
               <p className="lib-count">
                 {pane === "today"
-                  ? "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 반응하지 않은 논문은 일주일 동안 남아 있다가 사라져요."
+                  ? "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 반응하지 않은 논문은 일주일 동안 남아 있다가 사라져요. J와 K로 넘기고 A(추가), L(나중에), X(관심 없음)로 바로 고를 수 있어요."
                   : "‘나중에’를 누른 논문이에요. 직접 빼기 전까지 남아 있어요."}
               </p>
             </div>
@@ -324,7 +454,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
                   type="button"
                   className="inline-link"
                   onClick={() => {
-                    act(message.undo!, "undo");
+                    react(message.undo!, "undo");
                     setMessage(null);
                   }}
                 >
@@ -337,7 +467,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
           {building && pane === "today" && (
             <div className="feed-progress" role="status">
               <div className="bar">
-                <span style={{ width: `${Math.round((view?.status.progress ?? 0) * 100)}%` }} />
+                <span style={{ transform: `scaleX(${view?.status.progress ?? 0})` }} />
               </div>
               <p>{view?.status.step || "오늘의 논문을 고르는 중이에요"}</p>
             </div>
@@ -386,9 +516,12 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
                     pane={pane}
                     busy={busy === it.paperId}
                     note={notes[it.paperId]}
-                    onAct={act}
+                    onAct={react}
+                    current={cur === it.paperId}
+                    register={(node) => (node ? cards.current.set(it.paperId, node) : cards.current.delete(it.paperId))}
+                    onFocusCard={() => setCur(it.paperId)}
                     figSrc={figSrc}
-                    onFigure={(x, figs, i) => setViewer({ item: x, figs, i })}
+                    onFigure={(x, figs, i, from) => openViewer({ item: x, figs, i }, from)}
                     onOpen={(x) => {
                       const sha = x.librarySha || notes[`sha:${x.paperId}`];
                       if (sha) props.onOpenPaper({ sha });
@@ -406,7 +539,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
           start={viewer.i}
           title={viewer.item.title}
           src={(f) => figSrc(viewer.item.paperId, f.file)}
-          onClose={() => setViewer(null)}
+          onClose={closeViewer}
         />
       )}
     </>

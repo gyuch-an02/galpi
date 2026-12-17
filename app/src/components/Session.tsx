@@ -1,9 +1,9 @@
 // Reading today's section: a small bar over the paper with how far along the section is,
 // the question to think about first, and the check quiz once the section is read.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../engine";
 import type { Quiz, Session } from "../types";
-import { GMark, Icon, IconButton } from "../ui";
+import { GMark, Icon, IconButton, useFocusTrap } from "../ui";
 
 export function SessionBar(props: {
   session: Session;
@@ -32,7 +32,7 @@ export function SessionBar(props: {
         <span className="session-label">오늘의 한 절</span>
         <span className="session-sec">{s.secTitle}</span>
         <div className="session-bar" aria-label={`${Math.round(props.read * 100)}% 읽음`}>
-          <span style={{ width: `${Math.round(Math.min(1, props.done ? 1 : props.read) * 100)}%` }} />
+          <span style={{ transform: `scaleX(${(Math.round(Math.min(1, props.done ? 1 : props.read) * 100)) / 100})` }} />
         </div>
         {props.quizzed ? (
           <span className="session-done">
@@ -87,6 +87,8 @@ export function QuizDialog(props: {
       dead = true;
     };
   }, [props.sha, props.sec, attempt]);
+  const box = useRef<HTMLDivElement>(null);
+  useFocusTrap(box);
   useEffect(() => {
     const key = (e: KeyboardEvent) => e.key === "Escape" && props.onClose();
     window.addEventListener("keydown", key);
@@ -99,7 +101,7 @@ export function QuizDialog(props: {
   };
   return (
     <div className="modal-back" role="presentation" onClick={props.onClose}>
-      <div className="modal quiz" role="dialog" aria-modal="true" aria-label="확인 문제" onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className="modal quiz" role="dialog" aria-modal="true" aria-label="확인 문제" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h2>확인 문제</h2>
           <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />

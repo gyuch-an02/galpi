@@ -46,6 +46,11 @@
   --warn: #b9402b;
   --scroll-thumb: rgba(22, 32, 28, 0.22);
   --veil: rgba(255, 255, 255, 0.78);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --dur-press: 160ms;
+  --dur-quick: 150ms;
+  --dur-state: 220ms;
   color-scheme: light;
 }
 
@@ -66,7 +71,7 @@
   --accent-soft: #263a31;
   --on-accent: #10251c;
   --glass: rgba(31, 36, 33, 0.82);
-  --page-filter: brightness(0.92);
+  --page-filter: brightness(0.86);
   --tab: #262c28;
   --tab-edge: rgba(255, 255, 255, 0.06);
   --pop: #0f1311;
@@ -380,9 +385,26 @@ input::placeholder {
   cursor: col-resize !important;
   user-select: none !important;
 }
-.body.no-side {
+.body.no-side,
+.body.narrow {
   padding-left: 8px;
   position: relative;
+}
+/* narrow window: the contents panel is a drawer over the left edge of the paper,
+   below the floating toolbar so the button that opened it stays in reach */
+.side-drawer {
+  position: absolute;
+  z-index: 25;
+  top: 64px;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  border-radius: 14px;
+  background: var(--ground);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 8px 18px rgba(var(--shadow-rgb), 0.1), 0 24px 48px rgba(var(--shadow-rgb), 0.16);
+}
+.side-drawer .sidebar {
+  width: var(--side-w, 256px);
 }
 
 /* ---------- sidebar ---------- */
@@ -414,6 +436,11 @@ input::placeholder {
   font-weight: 650;
   letter-spacing: -0.02em;
   text-wrap: balance;
+  /* a long title keeps three lines; the rest is in its tooltip */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .sidebar .paper p {
   margin: 6px 0 0;
@@ -785,6 +812,21 @@ input::placeholder {
 .page canvas {
   display: block;
   filter: var(--page-filter);
+}
+/* the dark theme's page tone (settings): as printed, or inverted to dark paper with hues kept */
+[data-theme="dark"][data-page="plain"] {
+  --page-filter: none;
+}
+[data-theme="dark"][data-page="invert"] {
+  --page-filter: invert(0.9) hue-rotate(180deg);
+}
+[data-theme="dark"][data-page="invert"] .page {
+  background: #1a1a1a;
+}
+/* on dark paper a multiplied highlight would vanish; it lightens instead */
+[data-theme="dark"][data-page="invert"] .mark:not(.find) {
+  mix-blend-mode: screen;
+  opacity: 0.5;
 }
 .page .layer {
   position: absolute;
@@ -1186,6 +1228,7 @@ input::placeholder {
   cursor: auto;
 }
 .ref-pop {
+  animation: pop-in var(--dur-quick) var(--ease-out);
   position: absolute;
   z-index: 8;
   width: 420px;
@@ -1682,6 +1725,20 @@ input::placeholder {
   font-weight: 550;
   letter-spacing: -0.01em;
 }
+/* a long section title keeps the chip to one line; the whole title is in its tooltip */
+.chip {
+  max-width: 100%;
+}
+.chip-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chip svg,
+.chip button {
+  flex: none;
+}
 .chip button {
   width: 20px;
   height: 20px;
@@ -2045,7 +2102,7 @@ input::placeholder {
   background: var(--fill2);
 }
 .lib-folder .twist svg {
-  transition: transform 120ms ease;
+  transition: transform var(--dur-quick) var(--ease-out);
 }
 .lib-folder .twist.open svg {
   transform: rotate(90deg);
@@ -2594,7 +2651,14 @@ input::placeholder {
   line-height: 26px;
   font-weight: 650;
   letter-spacing: -0.015em;
-  text-wrap: pretty;
+  text-wrap: balance;
+}
+/* the card the keyboard is on */
+.feed-card.current {
+  box-shadow: 0 0 0 1.5px var(--accent), 0 1px 2px rgba(var(--shadow-rgb), 0.04);
+}
+.feed-card {
+  scroll-margin-top: 16px;
 }
 .feed-card .authors {
   margin: 4px 0 0;
@@ -2610,12 +2674,10 @@ input::placeholder {
   display: flex;
   gap: 8px;
   align-items: flex-start;
-  margin: 10px 0 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--fill2);
+  margin: 8px 0 0;
   font-size: 14.5px;
   line-height: 22px;
+  color: var(--ink2);
 }
 .feed-card .reason svg {
   flex: none;
@@ -2636,7 +2698,7 @@ input::placeholder {
   font-weight: 550;
 }
 .abs-toggle svg {
-  transition: transform 120ms ease;
+  transition: transform var(--dur-quick) var(--ease-out);
 }
 .abs-toggle[aria-expanded="true"] svg {
   transform: rotate(180deg);
@@ -2653,12 +2715,20 @@ input::placeholder {
   line-height: 19px;
   color: var(--accent-ink);
 }
+/* the actions stay at the bottom of the window while a tall card is in view */
 .fc-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 14px;
+  margin: 10px -20px -14px;
+  padding: 10px 20px 14px;
+  border-radius: 0 0 16px 16px;
+  background: var(--card);
+  box-shadow: 0 -1px 0 var(--hair);
 }
 .fc-actions .grow {
   flex: 1;
@@ -2695,7 +2765,8 @@ input::placeholder {
   height: 100%;
   border-radius: 2px;
   background: var(--accent);
-  transition: width 400ms ease;
+  transform-origin: left center;
+  transition: transform 300ms var(--ease-out);
 }
 .feed-progress p {
   margin: 10px 0 0;
@@ -2802,7 +2873,7 @@ input::placeholder {
 .fig-slide {
   flex: none;
   width: 100%;
-  height: 360px;
+  height: 280px;
   display: grid;
   place-items: center;
   padding: 14px;
@@ -2813,7 +2884,7 @@ input::placeholder {
 }
 .fig-slide img {
   max-width: 100%;
-  max-height: 332px;
+  max-height: 252px;
   object-fit: contain;
   user-select: none;
 }
@@ -2877,6 +2948,7 @@ input::placeholder {
   background: var(--accent);
 }
 .fig-cap {
+  max-width: 60ch;
   margin: 8px 0 0;
   font-size: 13.5px;
   line-height: 20px;
@@ -3002,61 +3074,6 @@ input::placeholder {
   gap: 4px;
   flex: none;
 }
-.today-row {
-  display: flex;
-  gap: 10px;
-}
-.streak {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  grid-template-rows: auto auto;
-  column-gap: 10px;
-  align-items: center;
-  min-width: 220px;
-  padding: 12px 16px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--card-edge);
-  color: var(--ink2);
-  text-align: left;
-}
-.streak:hover {
-  box-shadow: 0 0 0 1px var(--composer-edge);
-}
-.streak svg {
-  grid-row: 1 / 3;
-}
-.streak.met svg {
-  color: #d9822b;
-}
-.streak-n {
-  font-size: 17px;
-  font-weight: 650;
-  color: var(--ink);
-  letter-spacing: -0.01em;
-}
-.streak-sub {
-  font-size: 13px;
-}
-.goal {
-  flex: 1;
-  min-width: 0;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--card-edge);
-}
-.goal-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.goal-name {
-  font-size: 15px;
-  font-weight: 600;
-}
 .goal-edit {
   border: 0;
   padding: 2px 6px;
@@ -3074,9 +3091,10 @@ input::placeholder {
   right: 0;
   min-width: 220px;
 }
+/* progress bars grow with a transform, not a width, so nothing is laid out again */
 .goal-bar {
   height: 6px;
-  margin-top: 10px;
+  margin-top: 8px;
   border-radius: 3px;
   background: var(--desk);
   overflow: hidden;
@@ -3086,72 +3104,107 @@ input::placeholder {
   height: 100%;
   border-radius: 3px;
   background: var(--accent);
-  transition: width 500ms ease;
+  transform-origin: left center;
+  transition: transform 300ms var(--ease-out);
 }
-.goal-text {
-  margin: 8px 0 0;
-  font-size: 13.5px;
-  color: var(--ink2);
-}
-.today-cards {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr;
-  gap: 10px;
-}
-.pick,
-.recall {
-  padding: 14px 16px;
+
+/* today, in one band: the goal, today's section, recall */
+.today-band {
+  display: flex;
+  align-items: stretch;
   border-radius: 14px;
   background: var(--card);
   box-shadow: 0 0 0 1px var(--card-edge);
 }
-.pick p,
-.recall p {
+.today-band > div {
+  min-width: 0;
+  padding: 12px 16px;
+}
+.today-band > div + div {
+  border-left: 1px solid var(--hair);
+}
+.today-band p {
   margin: 0;
 }
-.pick-label {
-  font-size: 13px;
+.tb-goal {
+  flex: 0 0 210px;
+}
+.tb-goal-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tb-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.tb-status {
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink2);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.tb-status:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.tb-pick {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  align-items: center;
+}
+.tb-pick .tb-actions {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+.tb-label {
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--accent-ink);
 }
-.pick-sec {
-  margin-top: 4px !important;
-  font-size: 16px;
-  line-height: 23px;
+.tb-pick.done .tb-label {
+  color: var(--ink2);
+}
+.tb-sec {
+  margin-top: 3px !important;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15.5px;
   font-weight: 650;
   letter-spacing: -0.01em;
 }
-.pick-paper {
-  margin-top: 2px !important;
-  font-size: 13.5px;
-  line-height: 20px;
-  color: var(--ink2);
-}
-.pick-q {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px !important;
-  padding: 8px 10px;
-  border-radius: 9px;
-  background: var(--fill2);
+.tb-sec span {
+  margin-left: 8px;
   font-size: 14px;
-  line-height: 21px;
-}
-.pick-q svg {
-  flex: none;
-  margin-top: 2px;
-}
-.pick-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 12px;
-}
-.pick.done .pick-label {
+  font-weight: 400;
+  letter-spacing: 0;
   color: var(--ink2);
 }
-.recall.none .pick-paper {
-  margin-top: 6px !important;
+.tb-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tb-recall {
+  flex: 0 0 auto;
+}
+.tb-recall .tb-actions {
+  gap: 10px;
+  margin-top: 3px;
+}
+.tb-recall .tb-sec {
+  margin: 0 !important;
 }
 .streak-chip {
   display: flex;
@@ -3177,20 +3230,9 @@ input::placeholder {
 .lib-open .meta .level {
   color: var(--ink2);
 }
-.level .steps {
-  display: inline-flex;
-  gap: 2px;
-}
-.level .steps i {
-  width: 8px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--composer-edge);
-}
-.level.l1 .steps i:nth-child(-n + 1),
-.level.l2 .steps i:nth-child(-n + 2),
-.level.l3 .steps i:nth-child(-n + 3) {
-  background: var(--accent);
+.level.l3 {
+  color: var(--accent-ink);
+  font-weight: 600;
 }
 
 /* dialogs */
@@ -3201,6 +3243,30 @@ input::placeholder {
   display: grid;
   place-items: center;
   background: rgba(12, 16, 14, 0.42);
+  animation: veil-in var(--dur-quick) var(--ease-out);
+}
+/* a dialog rises a little out of the page; it does not appear from nothing */
+.modal {
+  animation: modal-in var(--dur-state) var(--ease-out);
+}
+.modal:focus,
+.viewer:focus {
+  outline: none;
+}
+@keyframes veil-in {
+  from {
+    opacity: 0;
+  }
+}
+/* the panel turns opaque early, so the page behind does not show through it while it settles */
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  45% {
+    opacity: 1;
+  }
 }
 .modal {
   width: min(560px, calc(100vw - 48px));
@@ -3275,6 +3341,10 @@ input::placeholder {
 .cal-d.today {
   box-shadow: inset 0 0 0 1.5px var(--accent);
   color: var(--ink);
+}
+.cal-d.before {
+  background: transparent;
+  color: var(--ink3);
 }
 .cal-legend {
   display: flex;
@@ -3473,7 +3543,8 @@ input::placeholder {
   height: 100%;
   border-radius: 3px;
   background: var(--accent);
-  transition: width 400ms ease;
+  transform-origin: left center;
+  transition: transform 300ms var(--ease-out);
 }
 .session-hint {
   flex: none;
@@ -3504,7 +3575,16 @@ input::placeholder {
   font-size: 15px;
   font-weight: 600;
   box-shadow: 0 0 0 1px var(--card-edge), 0 12px 36px rgba(var(--shadow-rgb), 0.2);
-  animation: cheer-in 420ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+  animation: cheer-in 300ms var(--ease-out) both;
+}
+.celebrate.leaving {
+  animation: cheer-out var(--dur-quick) var(--ease-out) both;
+}
+@keyframes cheer-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
 }
 .celebrate svg {
   color: #d9822b;
@@ -3558,7 +3638,7 @@ input::placeholder {
   border-radius: 9px;
   background: var(--fill2);
   box-shadow: inset 0 0 0 1px var(--composer-edge);
-  transition: background 0.15s;
+  transition: background var(--dur-quick) var(--ease-out);
 }
 .toggle-knob {
   position: absolute;
@@ -3568,7 +3648,7 @@ input::placeholder {
   height: 12px;
   border-radius: 50%;
   background: var(--ink3);
-  transition: transform 0.15s, background 0.15s;
+  transition: transform var(--dur-quick) var(--ease-out), background var(--dur-quick) var(--ease-out);
 }
 .toggle[aria-checked="true"] .toggle-track {
   background: var(--accent);
@@ -3631,4 +3711,75 @@ input::placeholder {
 /* the settings popup scrolls; its rows keep their height instead of squeezing */
 .settings > * {
   flex-shrink: 0;
+}
+
+/* ---- coming back after a jump ---- */
+.back-chip {
+  position: absolute;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 8px 0 12px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--glass);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 4px 10px rgba(var(--shadow-rgb), 0.06), 0 12px 28px rgba(var(--shadow-rgb), 0.1);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.back-chip:hover {
+  background: var(--card);
+}
+.back-chip kbd {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--ink2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* pressing a button gives under the finger */
+.act,
+.ghost,
+.primary,
+.back-chip,
+.tb-status {
+  transition: transform var(--dur-press) var(--ease-out);
+}
+.act:active:not(:disabled),
+.ghost:active:not(:disabled),
+.primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.back-chip:active {
+  transform: translateX(-50%) scale(0.97);
+}
+
+/* a figure grows out of its thumbnail into the viewer, and back */
+::view-transition-group(fig) {
+  animation-duration: 280ms;
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 180ms;
 }

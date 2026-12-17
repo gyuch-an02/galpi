@@ -24,6 +24,8 @@ export function RefPop(props: {
   left: number;
   top?: number;
   bottom?: number;
+  /** where the pop-up grows from: the citation it opened for */
+  origin?: string;
   onClose: () => void;
   onOpenPaper: (p: { sha: string; path?: string }) => void;
 }) {
@@ -106,7 +108,7 @@ export function RefPop(props: {
       className="ref-pop"
       role="dialog"
       aria-label={`참고문헌 ${labels.join(", ")}`}
-      style={{ left: props.left, top: props.top, bottom: props.bottom }}
+      style={{ left: props.left, top: props.top, bottom: props.bottom, transformOrigin: props.origin }}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="ref-head">

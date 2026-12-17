@@ -198,3 +198,45 @@ export function Toggle(props: { label: string; checked: boolean; onChange: (v: b
     </button>
   );
 }
+
+/**
+ * Keeps the keyboard inside an open dialog: focus moves in when it opens (to the first control, or
+ * the dialog itself), Tab cycles within it, and focus goes back to what had it when the dialog closes.
+ */
+export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, deps: unknown[] = []) {
+  useEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const before = document.activeElement as HTMLElement | null;
+    const focusables = () =>
+      [...box.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter(
+        (el) => el.offsetParent !== null,
+      );
+    if (!box.contains(document.activeElement)) {
+      if (!box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1");
+      // the close button comes first in the markup; start on the dialog itself so Enter does not close it
+      box.focus({ preventScroll: true });
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Tab") return;
+      const list = focusables();
+      if (!list.length) return e.preventDefault();
+      const first = list[0];
+      const last = list[list.length - 1];
+      const at = document.activeElement;
+      if (e.shiftKey && (at === first || at === box)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (at === last || !box.contains(at))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", key, true);
+    return () => {
+      document.removeEventListener("keydown", key, true);
+      if (before && document.contains(before)) before.focus({ preventScroll: true });
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useReminders } from "./lib/notify";
+import { loadPageTone } from "./lib/pagetone";
 import { api, connect, isTauri } from "./engine";
 import type { AuthStatus, Folder, Goal, LibraryPaper, OpenedPaper, ReadEvents, Session, TodayPick, TodaySummary } from "./types";
 import { TitleBar } from "./components/TitleBar";
@@ -12,6 +13,8 @@ import { checkForUpdate, type UpdateInfo } from "./lib/updater";
 import { Icon } from "./ui";
 
 const TABS_KEY = "galpi:tabs";
+
+document.documentElement.dataset.page = loadPageTone();
 
 function useTheme(): [ThemePref, (t: ThemePref) => void] {
   const [pref, setPref] = useState<ThemePref>(() => (localStorage.getItem("galpi:theme") as ThemePref) || "system");
@@ -587,7 +590,7 @@ export default function App() {
             onDeleteFolder={deleteFolder}
             onSkim={skimPaper}
             top={
-              today && connected ? (
+              today && connected && (library?.length ?? 0) > 0 ? (
                 <TodayPanel
                   summary={today}
                   onStart={startPick}

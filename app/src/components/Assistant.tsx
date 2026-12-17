@@ -330,9 +330,9 @@ export function Assistant(props: {
         <div className="box">
           {props.pickMode && <p className="pick-hint">논문에서 물어볼 문장을 눌러 고르세요. 여러 문장을 고를 수 있어요.</p>}
           {label ? (
-            <span className="chip">
+            <span className="chip" title={label}>
               <Ribbon w={7} h={12} />
-              {label}
+              <span className="chip-text">{label}</span>
               <button
                 type="button"
                 aria-label="범위 지우기"
