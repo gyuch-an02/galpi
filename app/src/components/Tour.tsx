@@ -109,6 +109,25 @@ export const setToursAuto = (on: boolean) => localStorage.setItem("galpi:tours-a
 
 type Box = { top: number; left: number; width: number; height: number };
 
+/** the part of an element that can be seen: cut by every scrolling box around it and by the window */
+function visiblePart(el: HTMLElement): { top: number; bottom: number; left: number; right: number } {
+  const r = el.getBoundingClientRect();
+  let top = r.top;
+  let bottom = r.bottom;
+  let left = r.left;
+  let right = r.right;
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const cs = getComputedStyle(p);
+    if (cs.overflowY === "visible" && cs.overflowX === "visible") continue;
+    const b = p.getBoundingClientRect();
+    top = Math.max(top, b.top);
+    bottom = Math.min(bottom, b.bottom);
+    left = Math.max(left, b.left);
+    right = Math.min(right, b.right);
+  }
+  return { top: Math.max(top, 0), bottom: Math.min(bottom, window.innerHeight), left: Math.max(left, 0), right: Math.min(right, window.innerWidth) };
+}
+
 export function Tour(props: { name: TourName; onClose: () => void }) {
   const steps = TOURS[props.name];
   const [at, setAt] = useState(0);
@@ -128,19 +147,26 @@ export function Tour(props: { name: TourName; onClose: () => void }) {
     if (!step) return;
     const el = document.querySelector<HTMLElement>(step.at);
     if (!el) return setBox(null);
-    const r = el.getBoundingClientRect();
+    // the target is shown by the part of it that can be seen, so a long list or a box under the title bar
+    // is outlined where it really is
+    const v = visiblePart(el);
     const pad = 6;
-    // a target taller than the window is shown by its visible part
-    const top = Math.max(r.top - pad, 50);
-    const bottom = Math.min(r.bottom + pad, window.innerHeight - 8);
-    setBox({ top, left: r.left - pad, width: r.width + pad * 2, height: Math.max(24, bottom - top) });
+    const top = Math.max(v.top - pad, 2);
+    const bottom = Math.min(v.bottom + pad, window.innerHeight - 2);
+    const left = Math.max(v.left - pad, 2);
+    const right = Math.min(v.right + pad, window.innerWidth - 2);
+    setBox({ top, left, width: Math.max(24, right - left), height: Math.max(24, bottom - top) });
   }, [step]);
 
   useLayoutEffect(() => {
     if (!step) return;
     const el = document.querySelector<HTMLElement>(step.at);
-    const r = el?.getBoundingClientRect();
-    if (el && r && (r.top < 50 || r.bottom > window.innerHeight)) el.scrollIntoView({ block: "center" });
+    if (el) {
+      // scroll it into view when its scrolling box hides much of it
+      const r = el.getBoundingClientRect();
+      const v = visiblePart(el);
+      if (v.bottom - v.top < Math.min(r.height, window.innerHeight * 0.6) - 4) el.scrollIntoView({ block: "center" });
+    }
     measure();
   }, [step, measure]);
   useEffect(() => {
