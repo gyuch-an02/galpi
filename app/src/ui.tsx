@@ -53,7 +53,11 @@ export function useDismiss(open: boolean, onClose: () => void) {
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose();
+      const target = e.target as Element;
+      if (!ref.current || ref.current.contains(target)) return;
+      // the button that opened this popup toggles it itself; closing here would let its click open it again
+      if (target.closest?.('[aria-expanded="true"]')) return;
+      onClose();
     };
     const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     const t = setTimeout(() => window.addEventListener("pointerdown", down), 0);
