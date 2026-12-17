@@ -182,3 +182,24 @@ READER
 
 CANDIDATES
 {candidates}"""
+
+
+QUIZ_TASK = """Write one multiple-choice question that checks whether a reader understood the section "{title}" below.
+Ask about its central point (what was done, found, or why), not a trivial detail, a number to memorise, or wording.
+Write in plain Korean: the question, four options of similar length with exactly one correct, and a two-sentence explanation of the right answer.
+Keep technical terms, gene and model names as they are. Also give the IDs of up to three sentences that support the answer.
+
+SECTION
+{section}"""
+
+QUIZ_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "question": {"type": "string"},
+        "options": {"type": "array", "items": {"type": "string"}},
+        "answer": {"type": "integer"},
+        "explanation": {"type": "string"},
+        "evidence": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["question", "options", "answer", "explanation", "evidence"],
+}

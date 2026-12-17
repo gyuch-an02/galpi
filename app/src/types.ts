@@ -89,6 +89,8 @@ export interface LibraryPaper {
   pages: number | null;
   exists: boolean;
   folder: number | null;
+  level: number;
+  skimDone: boolean;
 }
 
 /** One of Galpi's own folders in the library. Folders never move the PDF files on disk. */
@@ -190,4 +192,81 @@ export interface FeedView {
   status: { state: "idle" | "building" | "error"; step: string; progress: number; error: string | null; added?: number };
   builtToday: boolean;
   canBuild: boolean;
+}
+
+export interface ReadEvents {
+  completed: string[];
+  goalJustMet: boolean;
+}
+
+export interface Goal {
+  kind: "section" | "minutes" | "skim";
+  amount: number;
+  weekends: boolean;
+}
+
+export interface TodayPick {
+  sha: string;
+  path: string;
+  paperTitle: string;
+  sec: string;
+  secTitle: string;
+  first: string;
+  minutes: number;
+  question: string | null;
+  done: boolean;
+  read: number;
+}
+
+export interface WeekStats {
+  from: string;
+  to: string;
+  sections: number;
+  minutes: number;
+  papers: number;
+  questions: number;
+  quizzes: number;
+  correct: number;
+  reviews: number;
+  daysMet: number;
+}
+
+export interface TodaySummary {
+  goal: Goal;
+  value: number;
+  streak: { count: number; best: number; freezes: number; todayMet: boolean };
+  calendar: { day: string; state: "met" | "freeze" | "rest" | "miss" | "today" }[];
+  pick: TodayPick | null;
+  reviewsDue: number;
+  week: WeekStats;
+  lastWeek: WeekStats;
+  showRecap: boolean;
+}
+
+export interface ReviewItem {
+  sha: string;
+  qi: number;
+  step: number;
+  paperTitle: string;
+  question: string;
+  answer: string[];
+  answerIds: string[];
+}
+
+export interface Quiz {
+  sec: string;
+  question: string;
+  options: string[];
+  answer: number;
+  explanation: string;
+  evidence: string[];
+}
+
+/** Reading today's section: which section, and what to think about first. */
+export interface Session {
+  sec: string;
+  first: string;
+  secTitle: string;
+  question: string | null;
+  minutes: number;
 }

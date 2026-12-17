@@ -1,5 +1,5 @@
 // Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
 
 export interface EngineInfo {
   port: number;
@@ -102,7 +102,16 @@ export const api = {
   relocate: (sha: string, path: string) => call("PUT", `/library/${sha}/path`, { path }),
   open: (path: string) => call<OpenedPaper>("POST", "/papers/open", { path }),
   analyze: (sha: string, force = false) => call<Analysis>("POST", `/papers/${sha}/analyze`, { force }),
-  reading: (sha: string, sid: string) => call("PUT", `/papers/${sha}/reading`, { sid }),
+  reading: (sha: string, sid: string, heartbeat = false) => call<ReadEvents>("PUT", `/papers/${sha}/reading`, { sid, heartbeat }),
+  today: () => call<TodaySummary>("GET", "/today"),
+  setGoal: (g: Goal) => call<Goal>("PUT", "/today/goal", g),
+  rerollPick: () => call<{ pick: TodayPick | null }>("POST", "/today/pick", {}),
+  recapSeen: () => call("POST", "/today/recap-seen", {}),
+  reviews: () => call<{ items: ReviewItem[] }>("GET", "/reviews"),
+  reviewAnswer: (sha: string, qi: number, grade: "good" | "hard" | "again") => call<{ due: string; done: boolean }>("POST", "/reviews/answer", { sha, qi, grade }),
+  quiz: (sha: string, sec: string) => call<Quiz>("POST", `/papers/${sha}/quiz`, { sec }),
+  quizAnswer: (sha: string, sec: string, correct: boolean) => call<{ goalJustMet: boolean }>("POST", `/papers/${sha}/quiz/answer`, { sec, correct }),
+  skim: (sha: string, done: boolean) => call<{ goalJustMet: boolean }>("POST", `/papers/${sha}/skim`, { done }),
   clearChat: (sha: string) => call("DELETE", `/papers/${sha}/chat`),
   explain: (sha: string, ids: string[]) => call<{ ids: string[]; text: string }>("POST", `/papers/${sha}/explain`, { ids }),
   define: (sha: string, term: string, id: string) => call<{ text: string }>("POST", `/papers/${sha}/define`, { term, id }),

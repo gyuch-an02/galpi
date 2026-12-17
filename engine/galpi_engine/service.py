@@ -55,6 +55,9 @@ class Service:
         from .feed import Feed
 
         self.feed = Feed(self)
+        from .progress import Progress
+
+        self.progress = Progress(self)
         self.figures_dir = store.path.parent / "figures"
         self._figure_gate = asyncio.Semaphore(1)
         self._figure_locks: dict[str, asyncio.Lock] = {}
@@ -99,17 +102,22 @@ class Service:
             self._maps[sha] = _from_dict(json.loads(row["map_json"]))
         return self._maps[sha]
 
-    def set_reading(self, sha: str, sid: str):
+    def set_reading(self, sha: str, sid: str, heartbeat: bool = False) -> dict:
         pm = self._map(sha)
         readable = [s.id for s in pm.sentences if s.kind in ("heading", "body", "caption")]
         progress = (readable.index(sid) + 1) / len(readable) if sid in readable else None
         self.store.set_reading(sha, sid, progress)
+        return self.progress.on_reading(sha, sid, heartbeat)
 
     # library -------------------------------------------------------------------
     def library(self) -> list[dict]:
         rows = self.store.library()
+        levels = self.progress.levels(rows) if hasattr(self, "progress") else {}
+        skimmed = set(self.store.setting("skim_done", []))
         for r in rows:
             r["exists"] = Path(r["path"]).exists()
+            r["level"] = levels.get(r["sha"], 0)
+            r["skimDone"] = r["sha"] in skimmed
         return rows
 
     def add_papers(self, paths: list[str], folder: int | None = None) -> dict:
@@ -420,6 +428,40 @@ class Service:
     def figure_dir(self, pid: str) -> Path:
         return self.figures_dir / re.sub(r"[^A-Za-z0-9]", "", pid)[:64]
 
+    # check quiz -----------------------------------------------------------------
+    async def quiz(self, sha: str, sec: str, model: str = "haiku") -> dict:
+        """One multiple-choice question on a section, to check it was understood."""
+        pm = self._map(sha)
+        title = next((s.title for s in pm.sections if s.id == sec), None)
+        if title is None:
+            raise ValueError("그 절을 찾지 못했어요.")
+        key = _key("quiz", sha, [sec])
+        hit = self.store.cache_get(key)
+        if hit:
+            return hit
+        lines = [f"[{s.id}] {s.text}" for s in pm.sentences if s.section == sec and s.kind in ("body", "caption")]
+        raw = await self.brain.json(
+            prompts.ANALYZE_SYSTEM,
+            prompts.QUIZ_TASK.format(title=title, section="\n".join(lines)[:24000]),
+            prompts.QUIZ_SCHEMA,
+            model,
+        )
+        opts = [str(o).strip() for o in raw.get("options", [])][:4]
+        ans = int(raw.get("answer", 0))
+        if len(opts) < 2 or not 0 <= ans < len(opts):
+            raise ValueError("확인 문제를 만들지 못했어요. 다시 눌러 주세요.")
+        valid = {s.id for s in pm.sentences}
+        out = {
+            "sec": sec,
+            "question": str(raw.get("question", "")).strip(),
+            "options": opts,
+            "answer": ans,
+            "explanation": str(raw.get("explanation", "")).strip(),
+            "evidence": [i for i in raw.get("evidence", []) if i in valid][:3],
+        }
+        self.store.cache_put(key, out)
+        return out
+
     # analysis -----------------------------------------------------------------
     async def analyze(self, sha: str, force: bool = False, model: str = DEFAULT_MODEL) -> dict:
         lock = self._analysis_locks.setdefault(sha, asyncio.Lock())
@@ -447,6 +489,7 @@ class Service:
         valid = {s.id for s in pm.sentences}
         history = self.store.messages(sha, limit=12)
         self.store.add_message(sha, "user", question, {"scope": scope or {}})
+        self.progress.on_question(sha)
         system = prompts.CHAT_SYSTEM.format(paper=numbered_text(pm, limit_chars=PAPER_CHAR_LIMIT))
         parts = []
         for m in history:

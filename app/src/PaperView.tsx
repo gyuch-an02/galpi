@@ -2,11 +2,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, chat } from "./engine";
 import { buildIndex } from "./paper";
-import type { Analysis, Facet, Message, OpenedPaper, Scope } from "./types";
+import type { Analysis, Facet, Message, OpenedPaper, ReadEvents, Scope, Session } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { Desk, type CiteMark } from "./components/Desk";
 import { Assistant, type AskScope } from "./components/Assistant";
 import { Resizer } from "./ui";
+import { QuizDialog, SessionBar } from "./components/Session";
 
 const ALL_ON: Record<Facet, boolean> = { result: true, method: true, novelty: true, limitation: true };
 
@@ -30,6 +31,9 @@ export function PaperView(props: {
   onAuthProblem: () => void;
   footer: React.ReactNode;
   onOpenPaper: (p: { sha: string; path?: string }) => void;
+  session?: Session | null;
+  onEndSession: () => void;
+  onReadEvents: (ev: ReadEvents) => void;
 }) {
   const { opened, loggedIn } = props;
   const sha = opened.sha;
@@ -99,14 +103,43 @@ export function PaperView(props: {
 
   // ---- reading position -------------------------------------------------------
   const saveTimer = useRef(0);
+  const readingRef = useRef(readingSid);
+  readingRef.current = readingSid;
+  const [doneSecs, setDoneSecs] = useState<Set<string>>(new Set());
+  const [quizOpen, setQuizOpen] = useState(false);
+  const [quizzed, setQuizzed] = useState(false);
+  const { onReadEvents } = props;
+  const handleEvents = useCallback(
+    (ev: ReadEvents) => {
+      if (ev.completed.length) setDoneSecs((s) => new Set([...s, ...ev.completed]));
+      onReadEvents(ev);
+    },
+    [onReadEvents],
+  );
   const onReading = useCallback(
     (sid: string) => {
       setReadingSid(sid);
       window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => api.reading(sha, sid).catch(() => {}), 1200);
+      saveTimer.current = window.setTimeout(() => api.reading(sha, sid).then(handleEvents).catch(() => {}), 1200);
     },
-    [sha],
+    [sha, handleEvents],
   );
+  // while the reader stays on the page (and has touched it in the last two minutes), time keeps counting
+  const lastTouch = useRef(Date.now());
+  useEffect(() => {
+    const mark = () => (lastTouch.current = Date.now());
+    const evs = ["pointermove", "keydown", "wheel", "pointerdown"] as const;
+    evs.forEach((n) => window.addEventListener(n, mark, { passive: true }));
+    const beat = window.setInterval(() => {
+      if (readingRef.current && document.hasFocus() && !document.hidden && Date.now() - lastTouch.current < 120_000) {
+        api.reading(sha, readingRef.current, true).then(handleEvents).catch(() => {});
+      }
+    }, 30_000);
+    return () => {
+      evs.forEach((n) => window.removeEventListener(n, mark));
+      window.clearInterval(beat);
+    };
+  }, [sha, handleEvents]);
 
   // ---- asking -------------------------------------------------------------------
   const apiScope = (s: AskScope): Scope | undefined => {
@@ -175,6 +208,26 @@ export function PaperView(props: {
 
   const jumpTo = (id: string, read = true) => setJump((j) => ({ id, n: (j?.n ?? 0) + 1, read }));
 
+  // today's section: how much of it has been passed, and whether the engine counted it read
+  const session = props.session ?? null;
+  const sessionIds = session ? idx.sectionSentences.get(session.sec) ?? [] : [];
+  const sessionRead = session && readingSid && sessionIds.includes(readingSid) ? (sessionIds.indexOf(readingSid) + 1) / Math.max(sessionIds.length, 1) : 0;
+  const [sessionFar, setSessionFar] = useState(0);
+  useEffect(() => setSessionFar((f) => Math.max(f, sessionRead)), [sessionRead]);
+  const sessionDone = !!session && doneSecs.has(session.sec);
+  const overlay = session ? (
+    <SessionBar
+      session={session}
+      read={sessionFar}
+      done={sessionDone}
+      inside={!!readingSid && sessionIds.includes(readingSid)}
+      quizzed={quizzed}
+      onQuiz={() => setQuizOpen(true)}
+      onBack={() => session && jumpTo(session.first, false)}
+      onClose={props.onEndSession}
+    />
+  ) : null;
+
   // cited sentences marked on the page while the pointer is on a citation, or while picking sentences
   const cites: CiteMark[] = hoverCite ? [hoverCite] : scope.kind === "sentences" && pickMode ? scope.ids.map((id, i) => ({ id, n: i + 1 })) : [];
 
@@ -237,6 +290,7 @@ export function PaperView(props: {
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onOpenPaper={props.onOpenPaper}
+        overlay={overlay}
       />
       <Resizer
         label="도우미 패널 폭"
@@ -282,6 +336,22 @@ export function PaperView(props: {
         onCiteClick={(id) => jumpTo(id, false)}
         draftRef={draftRef}
       />
+      {quizOpen && session && (
+        <QuizDialog
+          sha={sha}
+          sec={session.sec}
+          title={session.secTitle}
+          onClose={() => setQuizOpen(false)}
+          onAnswered={(correct) => {
+            setQuizzed(true);
+            api
+              .quizAnswer(sha, session.sec, correct)
+              .then((r) => handleEvents({ completed: [], goalJustMet: r.goalJustMet }))
+              .catch(() => {});
+          }}
+          onEvidence={(sid) => jumpTo(sid, false)}
+        />
+      )}
     </div>
   );
 }

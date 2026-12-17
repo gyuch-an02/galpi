@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, connect, isTauri } from "./engine";
-import type { AuthStatus, Folder, LibraryPaper, OpenedPaper } from "./types";
+import type { AuthStatus, Folder, Goal, LibraryPaper, OpenedPaper, ReadEvents, Session, TodayPick, TodaySummary } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { SideFooter, type ThemePref } from "./components/Sidebar";
 import { PaperView } from "./PaperView";
 import { Library, type LibMessage, type LibView } from "./components/Library";
 import { Feed } from "./components/Feed";
+import { Celebrate, RecordDialog, ReviewDialog, TodayPanel } from "./components/Today";
 import { checkForUpdate, type UpdateInfo } from "./lib/updater";
 import { Icon } from "./ui";
 
@@ -66,6 +67,20 @@ export default function App() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [home, setHomeState] = useState<"library" | "feed">(() => (localStorage.getItem("galpi:home") === "feed" ? "feed" : "library"));
   const [feedCount, setFeedCount] = useState(0);
+  const [today, setToday] = useState<TodaySummary | null>(null);
+  const [sessions, setSessions] = useState<Record<string, Session>>({});
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [cheer, setCheer] = useState<string | null>(null);
+  const refreshToday = useCallback(async () => {
+    try {
+      const t = await api.today();
+      setToday(t);
+      return t;
+    } catch {
+      return null;
+    }
+  }, []);
   const goHome = (h: "library" | "feed") => {
     setHomeState(h);
     localStorage.setItem("galpi:home", h);
@@ -176,6 +191,7 @@ export default function App() {
       }
       refreshAuth();
       refreshLibrary();
+      refreshToday();
       // the day's feed is picked in the background as soon as the app opens
       api
         .feed()
@@ -208,8 +224,11 @@ export default function App() {
 
   // the library is fresh whenever it is shown
   useEffect(() => {
-    if (connected && active === null) refreshLibrary();
-  }, [connected, active, refreshLibrary]);
+    if (connected && active === null) {
+      refreshLibrary();
+      refreshToday();
+    }
+  }, [connected, active, refreshLibrary, refreshToday]);
 
   // remember open tabs
   useEffect(() => {
@@ -262,6 +281,48 @@ export default function App() {
   };
 
   const viewFolder = typeof libView === "number" ? libView : null;
+
+  /** Open a paper at a sentence: the reading position moves there first, so the tab opens on it. */
+  const openAt = async (sha: string, sid: string) => {
+    try {
+      await api.reading(sha, sid);
+      const p = (await api.library()).papers.find((x) => x.sha === sha);
+      if (p) await openPath(p.path);
+    } catch {
+      /* the paper may have been removed */
+    }
+  };
+
+  const startPick = async (p: TodayPick) => {
+    setSessions((s) => ({ ...s, [p.sha]: { sec: p.sec, first: p.first, secTitle: p.secTitle, question: p.question, minutes: p.minutes } }));
+    await openAt(p.sha, p.first);
+  };
+
+  const onReadEvents = useCallback(
+    async (ev: ReadEvents) => {
+      if (!ev.goalJustMet && !ev.completed.length) return;
+      const t = await refreshToday();
+      if (ev.goalJustMet && t) setCheer(`오늘 목표를 채웠어요. ${t.streak.count}일 연속이에요.`);
+    },
+    [refreshToday],
+  );
+
+  const setGoal = async (g: Goal) => {
+    await api.setGoal(g).catch(() => {});
+    refreshToday();
+  };
+
+  const skimPaper = async (p: LibraryPaper, done: boolean) => {
+    try {
+      const r = await api.skim(p.sha, done);
+      setLibMessage(done ? `‘${p.title || "제목 없는 논문"}’을 훑은 걸로 끝냈어요. 오늘의 한 절에서 빠져요.` : "훑고 끝 표시를 지웠어요.");
+      if (r.goalJustMet) onReadEvents({ completed: [], goalJustMet: true });
+    } catch (e) {
+      setLibMessage(errText(e), true);
+    }
+    refreshLibrary();
+    refreshToday();
+  };
 
   /** Open a library paper in a tab: by its path, or by looking the path up from its sha. */
   const openPaper = async ({ sha, path }: { sha: string; path?: string }) => {
@@ -471,6 +532,8 @@ export default function App() {
         onFeed={() => goHome("feed")}
         home={home}
         feedCount={feedCount}
+        streak={today ? { count: today.streak.count, met: today.streak.todayMet } : null}
+        onStreak={() => refreshToday().then(() => setRecordOpen(true))}
       />
       {current ? (
         <PaperView
@@ -480,6 +543,15 @@ export default function App() {
           onAuthProblem={refreshAuth}
           footer={footer}
           onOpenPaper={openPaper}
+          session={sessions[current.sha] ?? null}
+          onEndSession={() =>
+            setSessions((s) => {
+              const n = { ...s };
+              delete n[current.sha];
+              return n;
+            })
+          }
+          onReadEvents={onReadEvents}
         />
       ) : home === "feed" ? (
         <div className="body">
@@ -509,9 +581,52 @@ export default function App() {
             onCreateFolder={createFolder}
             onUpdateFolder={updateFolder}
             onDeleteFolder={deleteFolder}
+            onSkim={skimPaper}
+            top={
+              today && connected ? (
+                <TodayPanel
+                  summary={today}
+                  onStart={startPick}
+                  onReroll={async () => {
+                    await api.rerollPick().catch(() => {});
+                    refreshToday();
+                  }}
+                  onGoal={setGoal}
+                  onReviews={() => setReviewOpen(true)}
+                  onRecord={() => refreshToday().then(() => setRecordOpen(true))}
+                  onRecapSeen={async () => {
+                    await api.recapSeen().catch(() => {});
+                    refreshToday();
+                  }}
+                />
+              ) : null
+            }
           />
         </div>
       )}
+      {recordOpen && today && (
+        <RecordDialog
+          summary={today}
+          onClose={() => {
+            setRecordOpen(false);
+            if (today.showRecap) api.recapSeen().then(refreshToday).catch(() => {});
+          }}
+        />
+      )}
+      {reviewOpen && (
+        <ReviewDialog
+          onClose={() => {
+            setReviewOpen(false);
+            refreshToday();
+          }}
+          onDone={() => {}}
+          onOpen={(sha, sid) => {
+            setReviewOpen(false);
+            openAt(sha, sid);
+          }}
+        />
+      )}
+      {cheer && <Celebrate text={cheer} onDone={() => setCheer(null)} />}
     </div>
   );
 }

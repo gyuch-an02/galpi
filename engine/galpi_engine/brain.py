@@ -267,6 +267,15 @@ class FakeBrain:
         await asyncio.sleep(0.3)
         ids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
         heads = re.findall(r"^\- (s\d{4}) ", prompt, re.M)
+        if '"options"' in json.dumps(schema):
+            sids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
+            return {
+                "question": "(예시) 이 절의 핵심은 무엇일까요?",
+                "options": ["(예시) 맞는 보기예요", "(예시) 틀린 보기 하나", "(예시) 틀린 보기 둘", "(예시) 틀린 보기 셋"],
+                "answer": 0,
+                "explanation": "예시 모드의 해설이에요. Claude에 연결하면 왜 이 답이 맞는지 두 문장으로 나와요.",
+                "evidence": sids[:1],
+            }
         if '"picks"' in json.dumps(schema):
             cids = re.findall(r"^(C\d+)\. ", prompt, re.M)
             return {

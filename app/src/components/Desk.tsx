@@ -61,6 +61,7 @@ export function Desk(props: {
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
   onOpenPaper: (p: { sha: string; path?: string }) => void;
+  overlay?: React.ReactNode;
 }) {
   const { sha, idx, analysis, facetsOn, readingSid, currentSection, cites, pickMode } = props;
   const pages = idx.map.pages;
@@ -701,6 +702,7 @@ export function Desk(props: {
 
   return (
     <main className="desk" aria-label="논문">
+      {props.overlay}
       <div className="dtool" role="toolbar" aria-label="보기 도구">
         <IconButton icon="panel_left" label={props.sidebarOpen ? "목차 접기" : "목차 펴기"} onClick={props.onToggleSidebar} />
         <span className="sep" aria-hidden="true" />

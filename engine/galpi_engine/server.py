@@ -217,8 +217,40 @@ def make_app(service, token: str | None = None) -> web.Application:
 
     async def reading(request):
         body = await request.json()
-        service.set_reading(request.match_info["sha"], body["sid"])
+        return web.json_response(service.set_reading(request.match_info["sha"], body["sid"], bool(body.get("heartbeat"))))
+
+    async def today(_):
+        return web.json_response(service.progress.summary())
+
+    async def today_goal(request):
+        body = await request.json()
+        return web.json_response(service.progress.set_goal(body.get("kind", "section"), body.get("amount", 1), body.get("weekends", False)))
+
+    async def today_pick(request):
+        return web.json_response({"pick": service.progress.pick(reroll=True)})
+
+    async def recap_seen(_):
+        service.progress.recap_seen()
         return web.json_response({"ok": True})
+
+    async def reviews(_):
+        return web.json_response({"items": service.progress.reviews_due()})
+
+    async def review_answer(request):
+        body = await request.json()
+        return web.json_response(service.progress.review_answer(body["sha"], int(body["qi"]), body["grade"]))
+
+    async def quiz(request):
+        body = await request.json()
+        return web.json_response(await service.quiz(request.match_info["sha"], body["sec"]))
+
+    async def quiz_answer(request):
+        body = await request.json()
+        return web.json_response(service.progress.on_quiz(request.match_info["sha"], body["sec"], bool(body.get("correct"))))
+
+    async def skim(request):
+        body = await request.json()
+        return web.json_response(service.progress.set_skimmed(request.match_info["sha"], bool(body.get("done", True))))
 
     async def chat(request):
         body = await request.json()
@@ -271,6 +303,15 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_post("/papers/{sha}/cite-explain", cite_explain)
     r.add_get("/settings/s2key", s2key_get)
     r.add_put("/settings/s2key", s2key_put)
+    r.add_get("/today", today)
+    r.add_put("/today/goal", today_goal)
+    r.add_post("/today/pick", today_pick)
+    r.add_post("/today/recap-seen", recap_seen)
+    r.add_get("/reviews", reviews)
+    r.add_post("/reviews/answer", review_answer)
+    r.add_post("/papers/{sha}/quiz", quiz)
+    r.add_post("/papers/{sha}/quiz/answer", quiz_answer)
+    r.add_post("/papers/{sha}/skim", skim)
     r.add_get("/feed", feed)
     r.add_post("/feed/build", feed_build)
     r.add_put("/feed/keywords", feed_keywords)

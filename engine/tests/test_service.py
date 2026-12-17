@@ -283,3 +283,63 @@ def test_arxiv_figure_parser_skips_tables_and_panel_captions():
     p.feed(html)
     assert [f["imgs"] for f in p.figs] == [["2406.1v3/a.png"], ["2406.1v3/b1.png", "2406.1v3/b2.png"]]
     assert [" ".join(f["caption"].split()) for f in p.figs] == ["Figure 1: Overview.", "Figure 2: Two panels."]
+
+
+def test_reading_goal_streak_levels_and_recall(service, monkeypatch):
+    import datetime as dt
+
+    from galpi_engine import progress as pg
+
+    sha = service.open_paper(str(FIX))["sha"]
+    asyncio.run(service.analyze(sha))
+    clock = [1_000_000.0]
+    day = [dt.date(2026, 12, 14)]  # a Monday
+    monkeypatch.setattr(pg.time, "time", lambda: clock[0])
+    monkeypatch.setattr(pg, "today", lambda: day[0])
+    P = service.progress
+    secs = [x for x in P._sections(sha) if len(x["ids"]) >= 2]
+    assert secs, "the fixture has readable sections"
+    pick = P.pick()
+    assert pick and pick["sha"] == sha and pick["minutes"] >= 1
+
+    def read_section(x):
+        out = {"completed": [], "goalJustMet": False}
+        for sid in x["ids"]:
+            for _ in range(int(x["need"] // (30 * len(x["ids"]))) + 2):
+                clock[0] += 30
+                ev = service.set_reading(sha, sid, heartbeat=True)
+                out["completed"] += ev["completed"]
+                out["goalJustMet"] = out["goalJustMet"] or ev["goalJustMet"]
+        return out
+
+    # jumping through a section without spending time in it does not count
+    clock[0] += 5
+    service.set_reading(sha, secs[0]["ids"][-1])
+    assert P.summary()["value"] == 0
+    ev = read_section(secs[0])
+    assert secs[0]["id"] in ev["completed"] and ev["goalJustMet"]
+    s = P.summary()
+    assert s["streak"]["count"] == 1 and s["streak"]["todayMet"] and s["calendar"][-1]["state"] == "met"
+
+    # Tuesday missed: the freeze keeps the streak; Wednesday met again
+    day[0] = dt.date(2026, 12, 16)
+    clock[0] += 2 * 86400
+    assert P.summary()["streak"]["count"] == 1
+    assert P._day(dt.date(2026, 12, 15)) == "freeze"
+    P.set_skimmed(sha, True)
+    P.set_goal("skim", 1, False)
+    assert P.summary()["streak"]["count"] == 2
+
+    # levels and recall
+    lib = {r["sha"]: r for r in service.library()}
+    assert lib[sha]["level"] >= 1 and lib[sha]["skimDone"]
+    service.progress.on_quiz(sha, secs[0]["id"], True)
+    assert {r["sha"]: r for r in service.library()}[sha]["level"] >= 2
+    day[0] = dt.date(2026, 12, 19)
+    due = P.reviews_due()
+    assert due and due[0]["question"] and due[0]["answer"]
+    r = P.review_answer(due[0]["sha"], due[0]["qi"], "good")
+    assert r["due"] == "2026-12-29"
+    quiz = asyncio.run(service.quiz(sha, secs[0]["id"]))
+    assert len(quiz["options"]) == 4 and 0 <= quiz["answer"] < 4
+    assert P.summary()["week"]["quizzes"] == 1

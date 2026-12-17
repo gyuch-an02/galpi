@@ -22,6 +22,8 @@ export function TitleBar(props: {
   home: "library" | "feed";
   onFeed: () => void;
   feedCount: number;
+  streak: { count: number; met: boolean } | null;
+  onStreak: () => void;
 }) {
   const { tabs, active, onSelect, onClose, onOpen } = props;
   return (
@@ -82,6 +84,12 @@ export function TitleBar(props: {
         ))}
         <IconButton icon="add" label="PDF 추가" iconSize={16} style={{ width: 30, height: 30 }} onClick={onOpen} />
       </div>
+      {props.streak && (
+        <button type="button" className={`streak-chip ${props.streak.met ? "met" : ""}`} onClick={props.onStreak} title={props.streak.met ? "오늘 목표를 채웠어요" : "오늘 목표를 채우면 이어져요"}>
+          <Icon name={props.streak.met ? "fire_filled" : "fire"} size={16} />
+          {props.streak.count}일
+        </button>
+      )}
       <div className="winctl">
         <button type="button" aria-label="최소화" onClick={() => win("minimize")}>
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">

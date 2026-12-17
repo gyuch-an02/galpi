@@ -20,6 +20,7 @@ function when(ts: number): string {
 }
 
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+const LEVELS = ["", "훑어봄", "핵심 파악", "정독"];
 const titleOf = (p: LibraryPaper) => p.title || fileName(p.path);
 
 // ---- the folder tree ----------------------------------------------------------
@@ -244,6 +245,8 @@ export function Library(props: {
   onCreateFolder: (name: string, parent: number | null) => Promise<string | null>;
   onUpdateFolder: (id: number, patch: { name?: string; parent?: number | null }) => Promise<string | null>;
   onDeleteFolder: (f: Folder) => void;
+  onSkim: (p: LibraryPaper, done: boolean) => void;
+  top?: ReactNode;
 }) {
   const { papers, view } = props;
   const all = useMemo(() => papers ?? [], [papers]);
@@ -509,6 +512,7 @@ export function Library(props: {
 
       <main className={`library ${props.dragging ? "drop" : ""}`} aria-label="라이브러리">
         <div className="lib-inner">
+          {props.top}
           <header className="lib-head">
             <div className="lib-title">
               {crumbs.length > 0 && (
@@ -722,6 +726,17 @@ export function Library(props: {
                             </span>
                             {pct > 0 ? `${pct}% 읽음` : "아직 안 읽음"}
                           </span>
+                          {p.level > 0 && (
+                            <span className={`item level l${p.level}`} title="훑어봄, 핵심 파악, 정독 순으로 올라가요">
+                              <span className="steps" aria-hidden="true">
+                                <i />
+                                <i />
+                                <i />
+                              </span>
+                              {LEVELS[p.level]}
+                              {p.skimDone && p.level === 1 ? ", 훑고 끝" : ""}
+                            </span>
+                          )}
                           <span className="item">
                             {p.analyzed ? <GMark size={14} /> : null}
                             {p.analyzed ? "요약 있음" : "요약 전"}
@@ -778,6 +793,17 @@ export function Library(props: {
                           <button type="button" role="menuitem" onClick={() => setMoveFor(p.sha)}>
                             <Icon name="folder_move" size={16} />
                             폴더로 옮기기
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              setMenuFor(null);
+                              props.onSkim(p, !p.skimDone);
+                            }}
+                          >
+                            <Icon name="checkmark_circle" size={16} />
+                            {p.skimDone ? "훑고 끝 표시 지우기" : "훑은 걸로 끝내기"}
                           </button>
                           <button
                             type="button"
