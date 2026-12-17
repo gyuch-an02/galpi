@@ -84,6 +84,13 @@ export function HelpDialog(props: { onClose: () => void; onTour: (t: TourName) =
         </section>
 
         <section className="help-sec">
+          <h3>폰에서 읽기</h3>
+          <p>
+            안드로이드 폰의 갈피 앱이 이 PC의 라이브러리와 Claude를 써요. 설정에서 "폰에서 이 PC의 갈피 쓰기"를 켜고 "폰 연결하기"의 QR 코드를 폰 앱으로 찍으면 연결돼요. 폰과 PC 모두 같은 계정으로 Tailscale에 로그인해 있어야 하고, 요약과 질문은 PC가 켜져 있을 때 돼요. 폰에서 한 번 연 논문은 폰에 저장돼서 PC가 꺼져 있어도 읽을 수 있어요.
+          </p>
+        </section>
+
+        <section className="help-sec">
           <h3>논문 읽기</h3>
           <p>
             논문을 열면 Claude가 한 번 읽고 핵심 주장, 절별 요약, 먼저 생각해 볼 질문을 만들어요. 중요한 문장은 색으로 칠해져요.

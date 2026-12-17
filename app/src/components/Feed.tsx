@@ -2,7 +2,7 @@
 // Papers left without a reaction stay for a week, then leave.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { api } from "../engine";
+import { api, isPhone } from "../engine";
 import { openExternal } from "../lib/open";
 import type { FeedItem, FeedView, FigureInfo } from "../types";
 import { GMark, Icon } from "../ui";
@@ -361,7 +361,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
 
   return (
     <>
-      <aside className="sidebar lib-side feed-side" aria-label="피드 설정">
+      {!isPhone() && <aside className="sidebar lib-side feed-side" aria-label="피드 설정">
         <div className="scroll">
           <div className="paper">
             <h1>피드</h1>
@@ -422,16 +422,28 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
           )}
         </div>
         <div className="side-foot">{props.footer}</div>
-      </aside>
+      </aside>}
 
       <main className="library feed" aria-label="피드">
         <div className="feed-inner">
+          {isPhone() && (
+            <nav className="lib-chips" aria-label="피드">
+              <button type="button" aria-pressed={pane === "today"} onClick={() => setPane("today")}>
+                오늘의 논문{newCount ? <span className="n">{newCount}</span> : null}
+              </button>
+              <button type="button" aria-pressed={pane === "later"} onClick={() => setPane("later")}>
+                나중에 볼 논문{view?.later.length ? <span className="n">{view.later.length}</span> : null}
+              </button>
+            </nav>
+          )}
           <header className="lib-head">
             <div className="lib-title">
               <h1>{pane === "today" ? "오늘의 논문" : "나중에 볼 논문"}</h1>
               <p className="lib-count">
                 {pane === "today"
-                  ? "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 반응하지 않은 논문은 일주일 동안 남아 있다가 사라져요. J와 K로 넘기고 A(추가), L(나중에), X(관심 없음)로 바로 고를 수 있어요."
+                  ? isPhone()
+                    ? "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 관심 키워드는 PC의 갈피에서 바꿔요."
+                    : "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 반응하지 않은 논문은 일주일 동안 남아 있다가 사라져요. J와 K로 넘기고 A(추가), L(나중에), X(관심 없음)로 바로 고를 수 있어요."
                   : "‘나중에’를 누른 논문이에요. 직접 빼기 전까지 남아 있어요."}
               </p>
             </div>

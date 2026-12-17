@@ -60,3 +60,11 @@ jobs:
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
+
+  android:
+    # The phone app: a signed Galpi.apk on the same release, so the PC's pairing dialog can link to it.
+    needs: windows
+    uses: ./.github/workflows/android.yml
+    with:
+      upload: true
+    secrets: inherit

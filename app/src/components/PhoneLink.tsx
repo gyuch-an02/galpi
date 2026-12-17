@@ -125,11 +125,11 @@ export function PhoneDialog(props: { onClose: () => void }) {
   const link = st ? pairLink(st) : null;
   const qr = useQr(link);
   const apkQr = useQr(APK_URL);
-  const left = st?.code ? Math.max(0, Math.ceil((st.code.until - now) / 60)) : 0;
+  const left = st?.code ? Math.max(0, Math.round((st.code.until - now) / 60)) : 0;
 
   return (
     <div className="modal-back" role="presentation">
-      <div ref={ref} className="modal phone" role="dialog" aria-modal="true" aria-label="폰 연결하기">
+      <div ref={ref} className="modal phone-dialog" role="dialog" aria-modal="true" aria-label="폰 연결하기">
         <div className="modal-head">
           <h2>폰 연결하기</h2>
           <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />
@@ -146,8 +146,9 @@ export function PhoneDialog(props: { onClose: () => void }) {
             ) : null}
             <ol>
               <li>폰에 Tailscale을 깔고 이 PC와 같은 계정으로 로그인해요.</li>
-              <li>폰의 갈피 앱에서 "PC와 연결"을 누르고 이 QR 코드를 찍어요.</li>
+              <li>폰의 갈피 앱에서 "QR 코드 찍기"를 누르고 이 QR 코드를 찍어요.</li>
             </ol>
+            <p className="line">처음 켤 때 Windows 방화벽이 galpi-engine을 허용할지 물으면 허용해 주세요. 막혀 있으면 폰이 PC에 닿지 못해요.</p>
             {st?.code && left > 0 && (
               <p className="line">
                 QR 코드는 {left}분 동안, 한 번만 쓸 수 있어요. 찍을 수 없으면 앱에 주소 {st.address}:{st.port}와 코드 {st.code.code}를 넣어요.

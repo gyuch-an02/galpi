@@ -9,10 +9,11 @@ import { PaperView } from "./PaperView";
 import { Celebrate, RecordDialog, ReviewDialog, TodayPanel } from "./components/Today";
 import { flushQueue, forgetKept, keptShas, keptSize, loadLibrary, loadPaper, loadToday, saveLibrary, savePaper, saveToday } from "./lib/offline";
 import { loadPageTone } from "./lib/pagetone";
+import { appVersion, checkUpdate, skipUpdate } from "./lib/phoneUpdate";
+import { openExternal } from "./lib/open";
+import { APK_URL } from "./components/PhoneLink";
 import { Icon } from "./ui";
 
-document.documentElement.dataset.page = loadPageTone();
-document.documentElement.classList.add("phone");
 
 type Theme = "system" | "light" | "dark";
 function useTheme(): [Theme, (t: Theme) => void] {
@@ -147,7 +148,15 @@ function PairScreen(props: { onPaired: (pc: PcLink) => void }) {
 
 const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n > 100 * 1024 * 1024 ? 0 : 1)}MB`;
 
-function SettingsTab(props: { pc: PcLink; online: boolean | null; theme: Theme; onTheme: (t: Theme) => void; onRecheck: () => void; onForget: () => void }) {
+function SettingsTab(props: {
+  pc: PcLink;
+  online: boolean | null;
+  theme: Theme;
+  onTheme: (t: Theme) => void;
+  onRecheck: () => void;
+  onForget: () => void;
+  onUpdate: (v: string) => void;
+}) {
   const [size, setSize] = useState<number | null>(null);
   const [count, setCount] = useState(0);
   const [ask, setAsk] = useState(false);
@@ -205,6 +214,7 @@ function SettingsTab(props: { pc: PcLink; online: boolean | null; theme: Theme; 
           </button>
         )}
       </section>
+      <AppVersion onFound={props.onUpdate} />
       <section>
         <h2>연결 끊기</h2>
         <p>이 폰에서 PC와의 연결을 지워요. 다시 쓰려면 PC에서 새 QR 코드를 띄워 연결해야 해요.</p>
@@ -227,10 +237,51 @@ function SettingsTab(props: { pc: PcLink; online: boolean | null; theme: Theme; 
   );
 }
 
+function AppVersion(props: { onFound: (v: string) => void }) {
+  const [version, setVersion] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => {
+    appVersion().then(setVersion);
+  }, []);
+  if (!version) return null;
+  return (
+    <section>
+      <h2>앱 버전</h2>
+      <p>
+        이 폰의 갈피는 {version} 버전이에요. {note}
+      </p>
+      <button
+        type="button"
+        className="ph-act"
+        onClick={async () => {
+          setNote("확인하는 중이에요.");
+          const v = await checkUpdate(true);
+          if (v) {
+            setNote(`새 버전(${v})이 있어요.`);
+            props.onFound(v);
+          } else setNote("지금이 최신 버전이에요.");
+        }}
+      >
+        업데이트 확인
+      </button>
+    </section>
+  );
+}
+
 export default function PhoneApp() {
+  // the phone's own look (set here, not on import: the PC build loads this file too)
+  useEffect(() => {
+    document.documentElement.dataset.page = loadPageTone();
+    document.documentElement.classList.add("phone");
+  }, []);
   const [theme, setTheme] = useTheme();
   const [pc, setPc] = useState<PcLink | null>(loadPc);
   const [online, setOnline] = useState<boolean | null>(null);
+  // a newer phone app on GitHub; asked at start, twice a day at most
+  const [update, setUpdate] = useState<string | null>(null);
+  useEffect(() => {
+    checkUpdate().then(setUpdate);
+  }, []);
   const [tab, setTab] = useState<"library" | "feed" | "settings">(() => (localStorage.getItem("galpi:phone-tab") as "feed") || "library");
   const [library, setLibrary] = useState<LibraryPaper[] | null>(null);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -397,6 +448,24 @@ export default function PhoneApp() {
           {status}
         </p>
       )}
+      {update && (
+        <div className="ph-status ph-update" role="status">
+          <span>새 버전({update})이 나왔어요.</span>
+          <button type="button" className="ph-act primary" onClick={() => openExternal(APK_URL)}>
+            새 버전 받기
+          </button>
+          <button
+            type="button"
+            className="ph-act"
+            onClick={() => {
+              skipUpdate(update);
+              setUpdate(null);
+            }}
+          >
+            나중에
+          </button>
+        </div>
+      )}
       <div className="body ph-body">
         {tab === "library" ? (
           <Library
@@ -492,6 +561,7 @@ export default function PhoneApp() {
             theme={theme}
             onTheme={setTheme}
             onRecheck={refresh}
+            onUpdate={setUpdate}
             onForget={() => {
               forgetPc();
               setPc(null);

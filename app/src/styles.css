@@ -4501,7 +4501,7 @@ body.dragging * {
 }
 
 /* pairing a phone */
-.modal.phone {
+.modal.phone-dialog {
   width: min(600px, calc(100vw - 48px));
 }
 .phone-pair {
@@ -4551,7 +4551,7 @@ body.dragging * {
   font-weight: 600;
   color: var(--accent-ink);
 }
-.modal.phone .line {
+.modal.phone-dialog .line {
   margin: 0;
   font-size: 15px;
   line-height: 23px;
@@ -4994,4 +4994,37 @@ html.phone body {
 .phone .lib-search {
   max-width: none;
   min-width: 0;
+}
+
+/* a word that acts, inside running text */
+.linkish {
+  display: inline;
+  height: auto;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--accent-ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.ph-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ph-update > span {
+  flex: 1 1 100%;
+}
+.ph-act.primary {
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  border-color: transparent;
+}
+.ph-update .ph-act:not(.primary) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--hair);
 }

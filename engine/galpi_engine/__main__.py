@@ -60,7 +60,9 @@ async def run(port: int, data: Path, fake: bool, token: str | None):
     token = token or secrets.token_urlsafe(24)
     from .remote import Remote
 
-    remote = Remote(data)
+    # in the fake mode (development) a stand-in address lets the phone screens be tried without Tailscale
+    fake_ip = os.environ.get("GALPI_FAKE_TAILSCALE") if fake else None
+    remote = Remote(data, find_ip=(lambda: fake_ip)) if fake_ip else Remote(data)
     app = make_app(service, token, remote)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

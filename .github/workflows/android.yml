@@ -1,7 +1,12 @@
 name: Android
 
-# Builds the phone app. On a push that touches the phone side it makes a test build to check that
-# everything compiles; the Release workflow builds the signed Galpi.apk that people install.
+# Builds the phone app, Galpi.apk.
+#  - A push that touches the phone side makes a test build, so a broken build shows up before a release.
+#  - The Release workflow calls this with upload: true to put the signed APK on the new release.
+#  - Run by hand with "upload" ticked, it puts a fresh APK on the release of the current version
+#    (for when the phone build failed during a release and was fixed afterwards).
+# The APK is signed only when the repository has the ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD
+# secrets; an unsigned APK cannot be installed, so it is never uploaded.
 on:
   push:
     branches: [main]
@@ -9,9 +14,19 @@ on:
       - "mobile/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
+    inputs:
+      upload:
+        description: "Put the APK on the release of the current version"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      upload:
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -45,17 +60,50 @@ jobs:
           npm ci --prefix app
           npm ci --prefix mobile
 
-      - name: Build a test APK
-        working-directory: mobile
+      - name: Set up the signing key
+        id: key
         env:
-          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::No signing secrets: this APK is unsigned and cannot be installed."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/galpi.jks"
+          printf 'storeFile=%s\npassword=%s\nkeyAlias=galpi\n' "$RUNNER_TEMP/galpi.jks" "$KEYSTORE_PASSWORD" \
+            > mobile/src-tauri/gen/android/keystore.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build the APK
+        working-directory: mobile
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          npx tauri android build --apk --target aarch64 --debug
-          find src-tauri/gen/android/app/build/outputs -name "*.apk" -print
+          npx tauri android build --apk --target aarch64
+          rm -f src-tauri/gen/android/keystore.properties "$RUNNER_TEMP/galpi.jks"
+          find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" -print
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*release*.apk" ! -name "*unsigned*" | head -1)
+          if [ -n "$apk" ]; then cp "$apk" "$GITHUB_WORKSPACE/Galpi.apk"; fi
+
+      - name: Check the signature
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          test -f Galpi.apk || { echo "::error::The signed build made no APK."; exit 1; }
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$apksigner" verify --print-certs Galpi.apk | grep -i "SHA-256 digest"
 
       - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.signed == 'true'
         with:
-          name: galpi-debug-apk
-          path: mobile/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          name: Galpi-apk
+          path: Galpi.apk
           retention-days: 7
+
+      - name: Put Galpi.apk on the release
+        if: inputs.upload && steps.key.outputs.signed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./app/package.json').version")
+          gh release upload "v$version" Galpi.apk --clobber
