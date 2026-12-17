@@ -5,7 +5,13 @@ export async function openExternal(url: string) {
   if (!/^https?:\/\//i.test(url)) return;
   if (isTauri()) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");
-    await openUrl(url);
+    try {
+      await openUrl(url);
+    } catch (e) {
+      // never fail silently: say why the page did not open
+      console.error("could not open", url, e);
+      window.alert(`브라우저에서 이 주소를 열지 못했어요.\n${url}`);
+    }
   } else {
     window.open(url, "_blank", "noopener");
   }
