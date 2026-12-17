@@ -4,8 +4,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
+import logging.handlers
 import os
 import secrets
+import signal
 import sys
 from pathlib import Path
 
@@ -39,11 +42,22 @@ async def run(port: int, data: Path, fake: bool, token: str | None):
     sys.stdout.flush()
     # stop when the app closes our stdin (the app's lifetime is ours)
     loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _l, ctx: logging.getLogger("galpi").error("event loop: %s", ctx.get("message"), exc_info=ctx.get("exception")))
     if not sys.stdin or sys.stdin.closed or os.environ.get("GALPI_DETACHED"):
         await asyncio.Event().wait()
     else:
         await loop.run_in_executor(None, sys.stdin.read)
     await runner.cleanup()
+
+
+def setup_logging(data: Path):
+    data.mkdir(parents=True, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(data / "galpi-engine.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(handler)
+    sys.excepthook = lambda t, v, tb: logging.getLogger("galpi").critical("uncaught", exc_info=(t, v, tb))
 
 
 def main():
@@ -53,9 +67,20 @@ def main():
     ap.add_argument("--fake", action="store_true", help="answer with canned text instead of calling Claude")
     ap.add_argument("--token", default=None)
     a = ap.parse_args()
-    if sys.platform == "win32":
-        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-    asyncio.run(run(a.port, a.data, a.fake, a.token))
+    setup_logging(a.data)
+    from .brain import find_cli
+
+    logging.getLogger("galpi").info("engine starting, data=%s, claude=%s", a.data, find_cli())
+    # The app owns this process: a console Ctrl+C or Ctrl+Break meant for Claude Code must not stop it.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, signal.SIG_IGN)
+    try:
+        asyncio.run(run(a.port, a.data, a.fake, a.token))
+    except BaseException:
+        logging.getLogger("galpi").exception("engine stopped")
+        raise
+    logging.getLogger("galpi").info("engine stopped: the app closed it")
 
 
 if __name__ == "__main__":

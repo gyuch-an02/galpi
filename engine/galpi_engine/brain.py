@@ -9,7 +9,9 @@ backend is the only change needed.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -17,6 +19,8 @@ import subprocess
 import sys
 from pathlib import Path
 from typing import AsyncIterator
+
+log = logging.getLogger("galpi.brain")
 
 MODELS = {"sonnet": "Sonnet", "opus": "Opus", "haiku": "Haiku"}
 DEFAULT_MODEL = "sonnet"
@@ -29,18 +33,29 @@ class BrainError(Exception):
 
 
 def find_cli() -> str | None:
+    """The Claude Code program to run. On Windows only a native claude.exe works:
+    the Claude library refuses npm's claude.cmd shim because cmd.exe would re-parse its arguments."""
     env = os.environ.get("GALPI_CLAUDE_CLI")
     if env and Path(env).exists():
         return env
-    found = shutil.which("claude")
-    if found:
-        return found
     home = Path.home()
-    candidates = [
-        home / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude"),
-        home / "AppData" / "Roaming" / "npm" / "claude.cmd",
-        home / ".claude" / "local" / ("claude.exe" if os.name == "nt" else "claude"),
-    ]
+    if os.name == "nt":
+        for d in os.environ.get("PATH", "").split(os.pathsep):
+            p = Path(d.strip('"')) / "claude.exe"
+            if p.is_absolute() and p.exists():
+                return str(p)
+        local = Path(os.environ.get("LOCALAPPDATA", home / "AppData" / "Local"))
+        candidates = [
+            home / ".local" / "bin" / "claude.exe",
+            home / ".claude" / "local" / "claude.exe",
+            local / "Programs" / "claude" / "claude.exe",
+            local / "Programs" / "Claude Code" / "claude.exe",
+        ]
+    else:
+        found = shutil.which("claude")
+        if found:
+            return found
+        candidates = [home / ".local" / "bin" / "claude", home / ".claude" / "local" / "claude"]
     for c in candidates:
         if c.exists():
             return str(c)
@@ -54,6 +69,11 @@ def find_cli() -> str | None:
     except Exception:
         pass
     return None
+
+
+def npm_shim_only() -> bool:
+    """True when Claude Code is installed only through npm (claude.cmd), which Galpi cannot run on Windows."""
+    return os.name == "nt" and find_cli() is None and bool(shutil.which("claude"))
 
 
 def _no_window() -> dict:
@@ -71,7 +91,7 @@ class ClaudeBrain:
     def status(self) -> dict:
         cli = find_cli()
         if not cli:
-            return {"cli": None, "loggedIn": False, "reason": "missing_cli"}
+            return {"cli": None, "loggedIn": False, "reason": "npm_only" if npm_shim_only() else "missing_cli"}
         try:
             out = subprocess.run([cli, "auth", "status", "--json"], capture_output=True, text=True, timeout=20, **_no_window())
             data = json.loads(out.stdout or "{}")
@@ -102,8 +122,17 @@ class ClaudeBrain:
         cli = find_cli()
         if not cli:
             raise BrainError("Claude Code가 설치되어 있지 않아요.", "missing_cli")
+        system_prompt: object = system
+        if len(system) > 2000:
+            d = self.workdir / "prompts"
+            d.mkdir(parents=True, exist_ok=True)
+            f = d / f"system-{hashlib.sha256(system.encode()).hexdigest()[:16]}.md"
+            if not f.exists():
+                f.write_text(system, encoding="utf-8")
+            system_prompt = {"type": "file", "path": str(f)}
         kw = dict(
-            system_prompt=system,
+            system_prompt=system_prompt,
+            stderr=lambda line: log.info("claude: %s", line.rstrip()),
             model=model or DEFAULT_MODEL,
             tools=[],
             allowed_tools=[],
@@ -136,6 +165,8 @@ class ClaudeBrain:
             raise
         except Exception as e:  # noqa: BLE001  the SDK's own errors
             raise _error_from_exc(e) from e
+        except BaseExceptionGroup as e:  # noqa: F821  a task group that also held a cancellation
+            raise _error_from_exc(e) from e
         if error:
             raise error
         if result is None:
@@ -166,6 +197,8 @@ class ClaudeBrain:
             raise
         except Exception as e:  # noqa: BLE001
             raise _error_from_exc(e) from e
+        except BaseExceptionGroup as e:  # noqa: F821
+            raise _error_from_exc(e) from e
         if error:
             raise error
 
@@ -180,8 +213,9 @@ def _error_from(msg) -> BrainError:
     return BrainError(f"Claude 호출이 실패했어요: {text[:200]}")
 
 
-def _error_from_exc(e: Exception) -> BrainError:
-    text = str(e)
+def _error_from_exc(e: BaseException) -> BrainError:
+    log.exception("Claude call failed", exc_info=e)
+    text = f"{type(e).__name__}: {e}"
     low = text.lower()
     if "not found" in low and "cli" in low:
         return BrainError("Claude Code가 설치되어 있지 않아요.", "missing_cli")

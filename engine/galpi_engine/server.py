@@ -3,13 +3,31 @@ session token that the engine printed when it started, so no other program or we
 on the machine can use it."""
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import secrets
 from pathlib import Path
 
 from aiohttp import web
 
 from .brain import MODELS, BrainError
+
+log = logging.getLogger("galpi.server")
+
+
+def log_tail(lines: int = 300) -> str:
+    """The end of the engine log, for the app's copy-the-error-record button."""
+    for h in logging.getLogger().handlers:
+        path = getattr(h, "baseFilename", None)
+        if path:
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    return "".join(f.readlines()[-lines:])
+            except OSError:
+                return ""
+    return ""
+
 
 TOKEN_KEY = web.AppKey("token", str)
 
@@ -51,6 +69,11 @@ def make_app(service, token: str | None = None) -> web.Application:
             resp = web.json_response({"error": "논문을 먼저 열어 주세요."}, status=404)
         except ValueError as e:
             resp = web.json_response({"error": str(e)}, status=400)
+        except web.HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001  anything else still reaches the app as a readable error
+            log.exception("%s %s failed", request.method, request.path)
+            resp = web.json_response({"error": f"엔진 오류가 났어요 ({type(e).__name__}: {str(e)[:200]})", "kind": "engine"}, status=500)
         if isinstance(resp, web.StreamResponse) and not resp.prepared:
             resp.headers.update(cors)
         return resp
@@ -61,6 +84,9 @@ def make_app(service, token: str | None = None) -> web.Application:
 
     async def health(_):
         return web.json_response({"ok": True})
+
+    async def debug_log(_):
+        return web.json_response({"log": log_tail()})
 
     async def auth_status(_):
         return web.json_response({**service.brain.status(), "models": MODELS})
@@ -97,7 +123,14 @@ def make_app(service, token: str | None = None) -> web.Application:
             resp.headers["Access-Control-Allow-Origin"] = origin
             resp.headers["Vary"] = "Origin"
         await resp.prepare(request)
-        async for ev in service.chat(request.match_info["sha"], body["question"], body.get("scope"), body.get("model") or "sonnet"):
+        try:
+            async for ev in service.chat(request.match_info["sha"], body["question"], body.get("scope"), body.get("model") or "sonnet"):
+                await resp.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
+        except (ConnectionResetError, asyncio.CancelledError):
+            raise
+        except Exception as e:  # noqa: BLE001  the headers are sent: report the failure in the stream
+            log.exception("chat failed")
+            ev = {"type": "error", "kind": "engine", "message": f"엔진 오류가 났어요 ({type(e).__name__}: {str(e)[:200]})"}
             await resp.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
         await resp.write_eof()
         return resp
@@ -119,6 +152,7 @@ def make_app(service, token: str | None = None) -> web.Application:
         return web.json_response(await service.translate(request.match_info["sha"], body["ids"]))
 
     r.add_get("/health", health)
+    r.add_get("/debug/log", debug_log)
     r.add_get("/auth/status", auth_status)
     r.add_post("/auth/login", auth_login)
     r.add_post("/papers/open", open_paper)

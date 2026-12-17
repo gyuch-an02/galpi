@@ -26,9 +26,7 @@
   --accent-ink: #174836;
   --accent-soft: #e2eee7;
   --on-accent: #ffffff;
-  --ribbon: #b9402b;
-  --ribbon-light: #d25a41;
-  --ribbon-dark: #97311f;
+  --ribbon: #1e5a46;
   --res: #f6d45a;
   --meth: #9dd5ae;
   --nov: #a9ccf2;
@@ -82,6 +80,7 @@
   --warn: #e07a62;
   --scroll-thumb: rgba(255, 255, 255, 0.22);
   --veil: rgba(235, 235, 235, 0.8);
+  --ribbon: #8fd0b2;
   color-scheme: dark;
 }
 
@@ -796,20 +795,24 @@ input::placeholder {
   height: 24px;
   border: 0;
   border-radius: 7px;
-  background: #e2eee7;
-  color: #174836;
+  background: transparent;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 0;
+  filter: drop-shadow(0 1px 1.5px rgba(22, 32, 28, 0.25));
+  transition: transform 0.12s ease;
 }
 .sec-spark:hover {
-  background: #cfe3d7;
+  transform: scale(1.08);
 }
 .page-ribbon {
   position: absolute;
-  top: -10px;
-  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.18));
+  top: 0;
+  width: 3px;
+  border-radius: 0 0 2px 2px;
+  background: #1e5a46;
+  opacity: 0.85;
   pointer-events: none;
 }
 

@@ -5,7 +5,7 @@ import { api } from "../engine";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
 import type { Analysis, Facet, Rect } from "../types";
-import { Icon, IconButton, Menu, Ribbon, useDismiss } from "../ui";
+import { GMark, Icon, IconButton, Menu, useDismiss } from "../ui";
 
 export interface CiteMark {
   id: string;
@@ -476,7 +476,7 @@ export function Desk(props: {
               props.onSectionSummary(curHeading.id);
             }}
           >
-            <Icon name="sparkle" size={16} />
+            <GMark size={22} />
           </button>,
         );
       }
@@ -487,9 +487,7 @@ export function Desk(props: {
       if (rs.length) {
         const end = Math.max(...rs.map((r) => r[4])) * s + 6;
         out.push(
-          <div key="ribbon" className="page-ribbon" role="img" aria-label="여기까지 읽음" style={{ left: (pw - 18) * s }}>
-            <Ribbon w={7} h={Math.round(end + 10)} />
-          </div>,
+          <div key="ribbon" className="page-ribbon" role="img" aria-label="여기까지 읽음" style={{ left: (pw - 18) * s, height: Math.round(end) }} />,
         );
       }
     }
@@ -508,7 +506,7 @@ export function Desk(props: {
       out.push(
         <div key="bar" className="pickbar" role="toolbar" aria-label="고른 문장" style={{ left, top }} onClick={(e) => e.stopPropagation()}>
           <button type="button" className="item" onClick={() => runCard("explain")}>
-            <Icon name="sparkle" size={16} />
+            <GMark size={16} />
             풀어 쓰기
           </button>
           <button type="button" className="item" onClick={() => runCard("translate")}>
@@ -562,9 +560,7 @@ export function Desk(props: {
         <section key="card" className="pcard" aria-label={title} style={{ left, top }} onClick={(e) => e.stopPropagation()}>
           <div className="head">
             <h3>
-              <span className="spark">
-                <Icon name={card.kind === "explain" ? "sparkle" : "translate"} size={16} />
-              </span>
+              <span className="spark">{card.kind === "explain" ? <GMark size={18} /> : <Icon name="translate" size={16} />}</span>
               {title}
             </h3>
             <div style={{ display: "flex", gap: 2 }}>

@@ -267,6 +267,15 @@ function Welcome(props: {
             <p>앱을 닫았다가 다시 열어 보세요. 그래도 안 되면 백신 프로그램이 galpi-engine.exe를 막고 있지 않은지 확인해 주세요.</p>
           </div>
         )}
+        {props.connected && auth?.reason === "npm_only" && (
+          <div className="notice">
+            <h2>Claude Code를 네이티브 버전으로 설치해 주세요</h2>
+            <p>이 PC에는 npm으로 설치한 Claude Code(claude.cmd)만 있어요. Windows에서는 보안 문제로 갈피가 이 방식의 Claude Code를 실행할 수 없어요.</p>
+            <p>
+              Windows PowerShell에서 <code>irm https://claude.ai/install.ps1 | iex</code> 를 실행해 네이티브 버전을 설치한 뒤 갈피를 다시 열어 주세요.
+            </p>
+          </div>
+        )}
         {props.connected && auth?.reason === "missing_cli" && (
           <div className="notice">
             <h2>Claude Code가 필요해요</h2>
@@ -276,7 +285,7 @@ function Welcome(props: {
             </p>
           </div>
         )}
-        {props.connected && auth && !auth.loggedIn && auth.reason !== "missing_cli" && (
+        {props.connected && auth && !auth.loggedIn && auth.reason !== "missing_cli" && auth.reason !== "npm_only" && (
           <div className="notice">
             <h2>Claude 계정으로 로그인해 주세요</h2>
             <p>

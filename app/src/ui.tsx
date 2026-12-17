@@ -1,7 +1,8 @@
 // Small shared pieces: icons, the silk ribbon, the wordmark, icon buttons, menus that close on outside click.
-import { useEffect, useId, useRef, type ReactNode, type ButtonHTMLAttributes } from "react";
+import { useEffect, useRef, type ReactNode, type ButtonHTMLAttributes } from "react";
 import { ICONS, type IconName } from "./assets/icons";
 import { WORDMARK_INNER, WORDMARK_STROKE, WORDMARK_VIEWBOX } from "./assets/wordmark";
+import { GMARK_PATHS, GMARK_STROKE, GMARK_TILE, GMARK_VIEWBOX } from "./assets/gmark";
 
 export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   const ic = ICONS[name];
@@ -15,20 +16,12 @@ export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
   );
 }
 
-/** Silk ribbon with a swallowtail end; the sheen runs across its width. */
-export function Ribbon({ w, h, style }: { w: number; h: number; style?: React.CSSProperties }) {
-  const id = useId().replace(/:/g, "");
-  const notch = Math.min(w * 0.45, h * 0.3);
+/** The bookmark mark: a flat accent-coloured bookmark with a small notch. */
+export function Ribbon({ w, h, style, color }: { w: number; h: number; style?: React.CSSProperties; color?: string }) {
+  const notch = Math.min(w * 0.4, h * 0.22);
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" style={{ flex: "none", display: "block", ...style }}>
-      <defs>
-        <linearGradient id={`rb${id}`} x1="0" x2="1" y1="0" y2="0">
-          <stop offset="0" stopColor="var(--ribbon-dark)" />
-          <stop offset="0.45" stopColor="var(--ribbon-light)" />
-          <stop offset="1" stopColor="var(--ribbon)" />
-        </linearGradient>
-      </defs>
-      <path d={`M0 0H${w}V${h}L${(w / 2).toFixed(1)} ${(h - notch).toFixed(1)}L0 ${h}Z`} fill={`url(#rb${id})`} />
+      <path d={`M0 0H${w}V${h}L${(w / 2).toFixed(1)} ${(h - notch).toFixed(1)}L0 ${h}Z`} fill={color ?? "var(--ribbon)"} />
     </svg>
   );
 }
@@ -81,5 +74,28 @@ export function Menu({ open, onClose, children, className, label }: { open: bool
     <div ref={ref} role="menu" aria-label={label} className={`menu ${className ?? ""}`}>
       {children}
     </div>
+  );
+}
+
+/** The app icon in small: a white G on the green tile. Marks Galpi's AI answers and the windows it opens. */
+export function GMark({ size = 16, title }: { size?: number; title?: string }) {
+  const t = GMARK_TILE;
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox={GMARK_VIEWBOX}
+      role={title ? "img" : undefined}
+      aria-label={title}
+      aria-hidden={title ? undefined : true}
+      style={{ flex: "none", display: "block" }}
+    >
+      <rect x={t.x} y={t.y} width={t.size} height={t.size} rx={t.rx} fill="#1E5A46" />
+      <g fill="#F4F7F5" stroke="#F4F7F5" strokeWidth={GMARK_STROKE} strokeLinejoin="round">
+        {GMARK_PATHS.map((d, i) => (
+          <path key={i} d={d} />
+        ))}
+      </g>
+    </svg>
   );
 }

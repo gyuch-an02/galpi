@@ -3,6 +3,7 @@ import type { Analysis, AuthStatus, Facet } from "../types";
 import { FACETS, FACET_CLASS, FACET_LABEL, splitTitle, type PaperIndex } from "../paper";
 import { Icon, IconButton, Menu, Ribbon, useDismiss } from "../ui";
 import type { UpdateInfo } from "../lib/updater";
+import { api } from "../engine";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -188,7 +189,12 @@ export function SideFooter(props: {
   const [installing, setInstalling] = useState<string | null>(null);
   const ref = useDismiss(open, () => setOpen(false));
   const on = !!auth?.loggedIn;
-  const label = on ? "내 Claude 계정으로 연결됨" : auth?.reason === "missing_cli" ? "Claude Code를 찾지 못했어요" : "Claude 로그인이 필요해요";
+  const label = on
+    ? "내 Claude 계정으로 연결됨"
+    : auth?.reason === "missing_cli" || auth?.reason === "npm_only"
+      ? "Claude Code를 찾지 못했어요"
+      : "Claude 로그인이 필요해요";
+  const [logMsg, setLogMsg] = useState("");
 
   return (
     <>
@@ -253,6 +259,23 @@ export function SideFooter(props: {
             업데이트 확인
           </button>
           {checkMsg && <p className="line" style={{ margin: 0 }}>{checkMsg}</p>}
+          <h3 style={{ marginTop: 4 }}>문제가 생겼을 때</h3>
+          <button
+            type="button"
+            className="action"
+            onClick={async () => {
+              try {
+                const { log } = await api.debugLog();
+                await navigator.clipboard.writeText(log || "(기록 없음)");
+                setLogMsg("오류 기록을 복사했어요. 대화창에 붙여 넣어 주세요.");
+              } catch (e) {
+                setLogMsg(`기록을 가져오지 못했어요: ${(e as Error).message}`);
+              }
+            }}
+          >
+            오류 기록 복사
+          </button>
+          {logMsg && <p className="line" style={{ margin: 0 }}>{logMsg}</p>}
         </div>
       )}
     </>

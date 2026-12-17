@@ -39,13 +39,31 @@ async function engineInfo(): Promise<EngineInfo> {
 let infoPromise: Promise<EngineInfo> | null = null;
 export const connect = () => (infoPromise ??= engineInfo());
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+/** The engine went away (the app starts it again): forget its address so the next call asks anew. */
+function reconnect() {
+  infoPromise = null;
+}
+
+const LOST = "갈피 엔진과 연결이 끊겼어요. 엔진을 다시 시작했으니 한 번 더 시도해 주세요.";
+
+async function send(method: string, path: string, body?: unknown, retry = true): Promise<Response> {
   const { port, token } = await connect();
-  const res = await fetch(`http://127.0.0.1:${port}${path}`, {
-    method,
-    headers: { "Content-Type": "application/json", "X-Galpi-Token": token },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+  try {
+    return await fetch(`http://127.0.0.1:${port}${path}`, {
+      method,
+      headers: { "Content-Type": "application/json", "X-Galpi-Token": token },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    // connection refused or dropped: the engine stopped
+    reconnect();
+    if (retry && method === "GET") return send(method, path, body, false);
+    throw new EngineError(LOST, "engine");
+  }
+}
+
+async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await send(method, path, body);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new EngineError(data.error || `요청이 실패했어요 (${res.status})`, data.kind || "error");
   return data as T;
@@ -53,6 +71,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 
 export const api = {
   authStatus: () => call<AuthStatus>("GET", "/auth/status"),
+  debugLog: () => call<{ log: string }>("GET", "/debug/log"),
   login: () => call<{ started: boolean }>("POST", "/auth/login"),
   recent: () => call<{ papers: RecentPaper[] }>("GET", "/papers/recent"),
   open: (path: string) => call<OpenedPaper>("POST", "/papers/open", { path }),
@@ -74,12 +93,13 @@ export type ChatEvent =
   | { type: "error"; kind: string; message: string };
 
 export async function* chat(sha: string, question: string, scope: Scope | undefined, model: string): AsyncGenerator<ChatEvent> {
-  const { port, token } = await connect();
-  const res = await fetch(`http://127.0.0.1:${port}/papers/${sha}/chat`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Galpi-Token": token },
-    body: JSON.stringify({ question, scope, model }),
-  });
+  let res: Response;
+  try {
+    res = await send("POST", `/papers/${sha}/chat`, { question, scope, model });
+  } catch (e) {
+    yield { type: "error", kind: "engine", message: (e as Error).message };
+    return;
+  }
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}));
     yield { type: "error", kind: data.kind || "error", message: data.error || "대화를 시작하지 못했어요." };
@@ -88,17 +108,27 @@ export async function* chat(sha: string, question: string, scope: Scope | undefi
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n\n")) >= 0) {
-      const chunk = buf.slice(0, i);
-      buf = buf.slice(i + 2);
-      if (chunk.startsWith("data: ")) yield JSON.parse(chunk.slice(6)) as ChatEvent;
+  let finished = false;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n\n")) >= 0) {
+        const chunk = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        if (chunk.startsWith("data: ")) {
+          const ev = JSON.parse(chunk.slice(6)) as ChatEvent;
+          if (ev.type === "done" || ev.type === "error") finished = true;
+          yield ev;
+        }
+      }
     }
+  } catch {
+    reconnect();
   }
+  if (!finished) yield { type: "error", kind: "engine", message: LOST };
 }
 
 export { isTauri };

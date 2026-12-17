@@ -36,7 +36,7 @@ CREATE TABLE IF NOT EXISTS cache (
 );
 """
 
-MAP_VERSION = 3  # bump when the sentence map format or rules change
+MAP_VERSION = 4  # bump when the sentence map format or rules change
 
 
 class Store:

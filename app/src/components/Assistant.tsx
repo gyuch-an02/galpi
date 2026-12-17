@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Analysis, Message } from "../types";
 import { splitTitle, type PaperIndex } from "../paper";
-import { Icon, IconButton, Menu, Ribbon } from "../ui";
+import { GMark, Icon, IconButton, Menu, Ribbon } from "../ui";
 import type { CiteMark } from "./Desk";
 
 export type AskScope = { kind: "auto" } | { kind: "none" } | { kind: "section"; id: string } | { kind: "sentences"; ids: string[] };
@@ -220,9 +220,7 @@ export function Assistant(props: {
               <section className="blk section" aria-label="이 절 요약">
                 <h3>
                   <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <span style={{ color: "var(--accent)", display: "flex" }}>
-                      <Icon name="sparkle" size={16} />
-                    </span>
+                    <GMark size={16} />
                     {sec.title}
                   </span>
                   <IconButton icon="dismiss" label="이 절 요약 닫기" size="sm" onClick={props.onCloseSectionSummary} />
@@ -287,9 +285,7 @@ export function Assistant(props: {
               ) : (
                 <article key={m.id ?? i} className="answer" aria-label="Claude의 답">
                   <div className="who">
-                    <span>
-                      <Icon name="sparkle" size={16} />
-                    </span>
+                    <GMark size={18} />
                     Claude
                   </div>
                   {m.error ? (

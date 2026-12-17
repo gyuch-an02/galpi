@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections import Counter
+from collections import Counter, defaultdict
+from difflib import SequenceMatcher
 from dataclasses import dataclass, field, asdict
 
 import pymupdf
@@ -548,8 +549,88 @@ def build_map(path: str) -> PaperMap:
         emit(ws, " ".join(tb.text for tb in title_parts), "title")
     flush()
 
+    sections = _refine_sections(doc, sentences, sections)
     title = next((s.text for s in sentences if s.kind == "title"), "") or _meta_title(doc)
     return PaperMap(sha256_file(path), title, [list(s) for s in sizes], sentences, sections)
+
+
+APPENDIX_LIKE = re.compile(r"^(appendix|appendices|supplementary|supplemental|acknowledg|references|bibliography|checklist)", re.I)
+PERSON = re.compile(r"^[A-Z][a-z]+(?:[- ][A-Z]\.)*(?:[- ][A-Z][a-z]+){1,2}$")
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", t.lower())
+
+
+def _strip_number(t: str) -> str:
+    return re.sub(r"^(\d+(\.\d+)*|[A-Z](\.\d+)*|[IVX]+)\.?\s+", "", t.strip())
+
+
+def _refine_sections(doc, sentences: list[Sentence], sections: list[Section]) -> list[Section]:
+    """Keep only real sections in the contents.
+
+    The PDF's own outline (bookmarks) decides when the paper has one; otherwise headings that are
+    neither numbered nor a usual section name are dropped from papers that number their sections,
+    and lines that look like an author's name are dropped everywhere. Dropped headings stay in the
+    text as ordinary sentences.
+    """
+    heads = {s.id: s for s in sentences if s.kind == "heading"}
+    by_id = {sec.id: sec for sec in sections}
+    keep: dict[str, int] = {}
+    toc = [(lvl, t.strip(), pg) for lvl, t, pg in doc.get_toc() if lvl <= 3 and t.strip()]
+    if len(toc) >= 3:
+        by_page = defaultdict(list)
+        for h in heads.values():
+            by_page[h.page].append(h)
+        for lvl, title, page in toc:
+            nt = _norm(title)
+            if len(nt) < 2:
+                continue
+            found = None
+            for q in (page - 1, page - 2, page):
+                for h in by_page.get(q, []):
+                    if h.id in keep:
+                        continue
+                    nh = _norm(h.text)
+                    close = min(len(nh), len(nt)) / max(len(nh), len(nt), 1)
+                    if nh == nt or (close > 0.6 and (nh.endswith(nt) or nt.endswith(nh) or nh.startswith(nt) or nt.startswith(nh))) or SequenceMatcher(None, nh, nt).ratio() > 0.85:
+                        found = h
+                        break
+                if found:
+                    break
+            if found:
+                keep[found.id] = lvl
+        if len(keep) < max(3, len(toc) // 2):
+            keep = {}  # the outline does not match the headings we found: fall back
+        else:
+            # outlines often leave out the abstract, references and the like; keep those headings
+            for h in heads.values():
+                bare = _strip_number(h.text)
+                if h.id not in keep and (RUNIN.match(h.text.strip()) or re.match(r"^abstract\b", bare, re.I) or APPENDIX_LIKE.match(bare)):
+                    keep[h.id] = 1
+    if not keep:
+        is_numbered = lambda sec: bool(sec.number or NUMBERED.match(sec.title.strip()))
+        numbered = sum(1 for sec in sections if is_numbered(sec))
+        for sec in sections:
+            bare = _strip_number(sec.title)
+            if PERSON.match(sec.title.strip()):
+                continue
+            if numbered >= 3 and not is_numbered(sec) and not SECTION_NAMES.match(bare) and not APPENDIX_LIKE.match(bare) and not RUNIN.match(sec.title.strip()):
+                continue
+            keep[sec.id] = sec.level
+    out: list[Section] = []
+    current = None
+    seen_section = False
+    for s in sentences:
+        if s.kind == "heading" and s.id not in keep:
+            s.kind = "front" if not seen_section else "body"
+        if s.id in keep:
+            seen_section = True
+            current = s.id
+            old = by_id.get(s.id)
+            out.append(Section(s.id, s.text, keep[s.id], s.page, old.number if old else None))
+        s.section = current if seen_section else None
+    return out
 
 
 def _meta_title(doc) -> str:

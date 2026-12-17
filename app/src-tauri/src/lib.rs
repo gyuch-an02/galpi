@@ -17,6 +17,8 @@ struct Engine {
     info: Mutex<Option<EngineInfo>>,
     error: Mutex<Option<String>>,
     child: Mutex<Option<CommandChild>>,
+    quitting: Mutex<bool>,
+    restarts: Mutex<Vec<std::time::Instant>>,
 }
 
 #[tauri::command]
@@ -80,16 +82,39 @@ fn start_engine(app: &tauri::AppHandle) {
                     eprintln!("[engine] {}", String::from_utf8_lossy(&bytes));
                 }
                 CommandEvent::Terminated(p) => {
-                    if st.info.lock().unwrap().is_none() {
-                        *st.error.lock().unwrap() = Some(format!("엔진이 시작 중에 멈췄어요 (code {:?})", p.code));
+                    let was_running = st.info.lock().unwrap().take().is_some();
+                    *st.child.lock().unwrap() = None;
+                    if *st.quitting.lock().unwrap() {
+                        break;
                     }
-                    *st.info.lock().unwrap() = None;
+                    // The engine stopped while the app is open: start it again, at most three times a minute.
+                    let now = std::time::Instant::now();
+                    let allowed = {
+                        let mut r = st.restarts.lock().unwrap();
+                        r.retain(|t| now.duration_since(*t).as_secs() < 60);
+                        r.push(now);
+                        r.len() <= 3
+                    };
+                    if was_running && allowed {
+                        eprintln!("[engine] stopped (code {:?}); starting it again", p.code);
+                        let h = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio_sleep().await;
+                            start_engine(&h);
+                        });
+                    } else {
+                        *st.error.lock().unwrap() = Some(format!("엔진이 멈췄어요 (code {:?})", p.code));
+                    }
                     break;
                 }
                 _ => {}
             }
         }
     });
+}
+
+async fn tokio_sleep() {
+    std::thread::sleep(std::time::Duration::from_millis(600));
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -110,8 +135,11 @@ pub fn run() {
         .expect("error while building Galpi");
 
     app.run(|handle, event| {
-        if let RunEvent::Exit = event {
-            if let Some(child) = handle.state::<Engine>().child.lock().unwrap().take() {
+        if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+            let st = handle.state::<Engine>();
+            *st.quitting.lock().unwrap() = true;
+            let child = st.child.lock().unwrap().take();
+            if let Some(child) = child {
                 let _ = child.kill();
             }
         }
