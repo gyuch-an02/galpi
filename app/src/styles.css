@@ -793,6 +793,8 @@ input::placeholder {
   position: absolute;
   inset: 0;
   overflow: auto;
+  /* what lies on the paper, pop-ups included, stays under the toolbar and the translation panel */
+  z-index: 0;
 }
 .pages {
   display: flex;
@@ -4384,4 +4386,116 @@ body.dragging * {
 .pcard,
 .ref-pop {
   position: absolute;
+}
+
+/* pop-ups on the paper: one text size for everything in them, scaled with the paper and set by the T control */
+.ref-pop,
+.pcard,
+.term-pop {
+  font-size: calc(15px * var(--pop-text, 1));
+  line-height: 1.6;
+}
+.ref-pop .ref-head h3,
+.ref-pop .ref-list .title,
+.ref-pop .ref-list .meta,
+.ref-pop .ref-list .about,
+.ref-pop .ref-list .raw,
+.ref-pop .ref-list .state,
+.ref-pop .ref-list .num,
+.ref-pop .why p,
+.ref-pop .why-head,
+.ref-pop .why-btn,
+.ref-pop .ref-fail p,
+.ref-pop .act,
+.ref-pop .retry,
+.fig-pop .fig-part h4,
+.fig-pop .fig-part p,
+.fig-pop .fig-body .wait,
+.fig-pop .fig-mentions button,
+.pcard h3,
+.pcard .text,
+.pcard .more input,
+.term-pop h3,
+.term-pop p {
+  font-size: 1em;
+  line-height: 1.6;
+}
+.ref-pop .act {
+  height: auto;
+  min-height: 2em;
+}
+.ref-pop .cite,
+.pcard .cite,
+.term-pop .cite {
+  min-width: 1.35em;
+  height: 1.35em;
+  line-height: 1.35em;
+  padding: 0 0.35em;
+  border-radius: 0.7em;
+  font-size: 0.75em;
+  vertical-align: 0.15em;
+}
+.pop-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.term-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: -4px -6px 4px 0;
+}
+.term-head h3 {
+  margin: 0;
+}
+.pop-text {
+  position: relative;
+  display: inline-flex;
+}
+.pop-text-menu {
+  position: absolute;
+  z-index: 3;
+  top: calc(100% + 4px);
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 6px 18px rgba(var(--shadow-rgb), 0.16);
+  font-size: 14px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.pop-text-menu button {
+  width: 34px;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 650;
+  cursor: pointer;
+}
+.pop-text-menu button:hover:not(:disabled) {
+  background: var(--fill2);
+}
+.pop-text-menu button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.pop-text-menu .val {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink2);
+}
+
+/* the size control is read at its own size, whatever the zoom of the note it sits on */
+.pop-text-menu {
+  scale: calc(1 / var(--pop-k, 1));
+  transform-origin: top right;
 }

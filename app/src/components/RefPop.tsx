@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "../engine";
 import { openExternal, scholarSearch } from "../lib/open";
 import type { CitationMarker, RefEntry, ResolvedRef } from "../types";
-import { GMark, Icon, IconButton, useDismiss, useFloating } from "../ui";
+import { GMark, Icon, IconButton, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited, type CiteHandlers } from "./Cited";
 
 type AddState = { n: number; state: "adding" | "added" | "browser" | "error"; text?: string; sha?: string; path?: string };
@@ -25,8 +25,9 @@ export function RefPop(props: {
   left: number;
   top?: number;
   bottom?: number;
-  /** where the pop-up grows from: the citation it opened for */
-  origin?: string;
+  /** how much the paper is zoomed relative to the size pop-ups are drawn at */
+  k: number;
+  maxHeight?: number;
   onClose: () => void;
   onOpenPaper: (p: { sha: string; path?: string }) => void;
   cite: Omit<CiteHandlers, "numbers">;
@@ -34,6 +35,7 @@ export function RefPop(props: {
   const { sha, marker, entries } = props;
   const ref = useDismiss(true, props.onClose);
   const float = useFloating("reference", ref, { w: 320, h: 200 });
+  const [textSize] = usePopText();
   // each cited paper is looked up on its own, so the first answers show while the rest arrive
   const [found, setFound] = useState<Map<number, ResolvedRef>>(new Map());
   const [failed, setFailed] = useState<string | null>(null);
@@ -111,12 +113,15 @@ export function RefPop(props: {
       className="ref-pop"
       role="dialog"
       aria-label={`참고문헌 ${labels.join(", ")}`}
-      style={{ left: props.left, top: props.top, bottom: props.bottom, transformOrigin: props.origin, ...float.style }}
+      style={{ left: props.left, top: props.top, bottom: props.bottom, maxHeight: props.maxHeight, ...paperPopStyle(props.k, textSize, props.bottom !== undefined ? "0 100%" : "0 0"), ...float.style }}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="ref-head movable" onPointerDown={float.onHeadDown}>
         <h3>참고문헌 {labels.join(", ")}</h3>
-        <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />
+        <span className="pop-tools">
+          <PopTextButton />
+          <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />
+        </span>
       </div>
       <ol className="ref-list">
         {shown.map((r) => {

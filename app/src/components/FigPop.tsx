@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../engine";
 import type { FigureBox, FigureExplain } from "../types";
-import { GMark, IconButton, useDismiss, useFloating } from "../ui";
+import { GMark, IconButton, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited } from "./Cited";
 import type { CiteMark } from "./Desk";
 
@@ -19,7 +19,8 @@ export function FigPop(props: {
   left: number;
   top?: number;
   bottom?: number;
-  origin?: string;
+  /** how much the paper is zoomed relative to the size pop-ups are drawn at */
+  k: number;
   maxHeight?: number;
   textOf: (id: string) => string;
   exists: (id: string) => boolean;
@@ -30,6 +31,7 @@ export function FigPop(props: {
   const { sha, fig } = props;
   const ref = useDismiss(true, props.onClose);
   const float = useFloating("figure", ref, { w: 320, h: 200 });
+  const [textSize] = usePopText();
   const [data, setData] = useState<FigureExplain | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -52,7 +54,14 @@ export function FigPop(props: {
       ref={ref}
       className="ref-pop fig-pop"
       aria-label={`Figure ${fig.n} 설명`}
-      style={{ left: props.left, top: props.top, bottom: props.bottom, maxHeight: props.maxHeight, transformOrigin: props.origin, ...float.style }}
+      style={{
+        left: props.left,
+        top: props.top,
+        bottom: props.bottom,
+        maxHeight: props.maxHeight,
+        ...paperPopStyle(props.k, textSize, props.bottom !== undefined ? "0 100%" : "0 0"),
+        ...float.style,
+      }}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="ref-head movable" onPointerDown={float.onHeadDown}>
@@ -60,7 +69,10 @@ export function FigPop(props: {
           <GMark size={18} />
           Figure {fig.n}
         </h3>
-        <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />
+        <span className="pop-tools">
+          <PopTextButton />
+          <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />
+        </span>
       </div>
       <div className="fig-body">
         {error ? (

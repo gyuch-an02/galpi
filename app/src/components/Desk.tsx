@@ -5,7 +5,7 @@ import { api } from "../engine";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
 import type { Analysis, CitationMarker, Facet, Rect, RefEntry, WholeTranslation, FigureBox } from "../types";
-import { GMark, Icon, IconButton, Menu, useDismiss, useFloating } from "../ui";
+import { GMark, Icon, IconButton, Menu, PAPER_REF_SCALE, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited, type CiteHandlers } from "./Cited";
 import { RefPop } from "./RefPop";
 import { FigPop } from "./FigPop";
@@ -535,6 +535,29 @@ export function Desk(props: {
   }, [sha]);
 
   const layerRef = useRef(new Map<number, HTMLDivElement>());
+  // pop-ups lie on the paper like sticky notes: they grow and shrink with it
+  const popK = s / PAPER_REF_SCALE;
+  /** a pop-up's left edge on page p, kept inside the part of the page that is on screen */
+  const popLeft = (p: number, want: number, width: number) => {
+    const sc = scroller.current;
+    const page = pagesRef.current?.children[p] as HTMLElement | undefined;
+    const pw = pages[p][0] * s;
+    const a = sc && page ? sc.scrollLeft - page.offsetLeft : 0;
+    const b = sc && page ? a + sc.clientWidth : pw;
+    const lo = Math.max(8, a + 8);
+    const hi = Math.min(pw, b) - width - 8;
+    return Math.max(lo, Math.min(want, hi));
+  };
+  /** which way a pop-up opened from this element has room on screen, below the toolbar */
+  const roomFrom = (el: Element, tall: number) => {
+    const b = el.getBoundingClientRect();
+    const v = scroller.current!.getBoundingClientRect();
+    const below = v.bottom - b.bottom - 12;
+    const above = b.top - v.top - 72;
+    const up = below < tall && above > below;
+    return { up, room: Math.max(260, Math.min(560, up ? above : below)) };
+  };
+  const refPlace = useRef({ up: false, room: 500 });
 
   // ---- the whole paper -----------------------------------------------------------------
   const allIds = useMemo(() => idx.map.sentences.filter(isReadable).map((x) => x.id), [idx]);
@@ -676,6 +699,7 @@ export function Desk(props: {
                 e.stopPropagation();
                 clearSel();
                 setTerm(null);
+                if (refPop !== i) refPlace.current = roomFrom(e.currentTarget, 420 * popK);
                 setRefPop(refPop === i ? null : i);
               }}
             />,
@@ -780,12 +804,7 @@ export function Desk(props: {
             setTerm(null);
             setRefPop(null);
             if (open) return setFigPop(null);
-            const b = e.currentTarget.getBoundingClientRect();
-            const v = scroller.current!.getBoundingClientRect();
-            const below = v.bottom - b.bottom - 12;
-            const above = b.top - v.top - 12;
-            const up = below < 420 && above > below;
-            setFigPop({ n: f.n, up, room: Math.max(260, Math.min(520, up ? above : below)) });
+            setFigPop({ n: f.n, ...roomFrom(e.currentTarget, 420 * popK) });
           }}
         >
           <GMark size={22} />
@@ -859,7 +878,7 @@ export function Desk(props: {
     const lastPage = selLast.rects[selLast.rects.length - 1]?.[0];
     if (card && lastRs.length && lastPage === p) {
       const bb = bbox(sel.flatMap((id) => rectsOn(idx.byId.get(id)?.rects ?? [], p)));
-      const left = Math.max(8, Math.min(bb.x1 * s - CARD_W, pw * s - CARD_W - 8));
+      const left = popLeft(p, bb.x1 * s - CARD_W * popK, CARD_W * popK);
       const top = Math.max(...lastRs.map((r) => r[4])) * s + 12;
       const title = card.kind === "explain" ? "풀어 쓰기" : "번역";
       const send = () => {
@@ -868,7 +887,7 @@ export function Desk(props: {
         clearSel();
       };
       out.push(
-        <Floating key={`card${card.ids.join()}`} kind="explain" className="pcard" label={title} style={{ left, top }}
+        <Floating key={`card${card.ids.join()}`} kind="explain" className="pcard" label={title} style={{ left, top }} k={popK}
           head={<>
             <h3>
               <span className="spark">{card.kind === "explain" ? <GMark size={18} /> : <Icon name="translate" size={16} />}</span>
@@ -884,6 +903,7 @@ export function Desk(props: {
                   clearSel();
                 }}
               />
+              <PopTextButton />
               <IconButton icon="dismiss" label="닫기" size="sm" onClick={() => setCard(null)} />
             </div>
           </>}
@@ -928,19 +948,21 @@ export function Desk(props: {
     if (!mk || mk.page !== p) return null;
     const [pw, ph] = pages[p];
     const r = mk.rects[0];
-    const width = 420;
-    // near the bottom of a page the pop-up opens upward, so it is not cut off at the end of the paper
-    const upward = r[4] * s + 520 > ph * s && r[2] * s > 300;
+    void pw;
+    const width = 420 * popK;
+    // it opens toward the side with more room on screen
+    const { up, room } = refPlace.current;
     return (
       <RefPop
         key={`ref${refPop}`}
         sha={sha}
         marker={mk}
         entries={refData.entries}
-        left={Math.max(8, Math.min(r[1] * s - 24, pw * s - width - 8))}
-        top={upward ? undefined : r[4] * s + 8}
-        bottom={upward ? ph * s - r[2] * s + 8 : undefined}
-        origin={`${Math.round(((r[1] + r[3]) / 2) * s - Math.max(8, Math.min(r[1] * s - 24, pw * s - width - 8)))}px ${upward ? "100%" : "0"}`}
+        left={popLeft(p, r[1] * s - 24, width)}
+        top={up ? undefined : r[4] * s + 8}
+        bottom={up ? ph * s - r[2] * s + 8 : undefined}
+        maxHeight={room / popK}
+        k={popK}
         onClose={() => setRefPop(null)}
         onOpenPaper={props.onOpenPaper}
         cite={popLinks}
@@ -955,8 +977,8 @@ export function Desk(props: {
     const btn = layerRef.current.get(p)?.querySelector<HTMLElement>(`.fig-g[aria-expanded="true"]`);
     const bx = btn ? btn.offsetLeft : f.rect[0] * s;
     const by = btn ? btn.offsetTop : f.rect[1] * s;
-    const width = 440;
-    const left = Math.max(8, Math.min(bx, pw * s - width - 8));
+    void pw;
+    const left = popLeft(p, bx, 440 * popK);
     return (
       <FigPop
         key={`fig${f.n}`}
@@ -965,8 +987,8 @@ export function Desk(props: {
         left={left}
         top={figPop.up ? undefined : by + 36}
         bottom={figPop.up ? ph * s - by + 6 : undefined}
-        maxHeight={figPop.room}
-        origin={`${Math.round(bx + 15 - left)}px ${figPop.up ? "100%" : "0"}`}
+        maxHeight={figPop.room / popK}
+        k={popK}
         textOf={(id) => idx.byId.get(id)?.text ?? ""}
         {...popLinks}
         onClose={() => setFigPop(null)}
@@ -979,11 +1001,11 @@ export function Desk(props: {
     const t = analysis.terms[term.i];
     const r = t?.rects?.find((x) => x[0] === p);
     if (!t || !r) return null;
-    const [pw] = pages[p];
     return (
       <TermPop
         key="term"
-        left={Math.max(8, Math.min(r[1] * s, pw * s - 308))}
+        left={popLeft(p, r[1] * s, 300 * popK)}
+        k={popK}
         top={r[4] * s + 8}
         term={t.term}
         text={term.text}
@@ -1316,14 +1338,16 @@ function PageCanvas({ doc, page, scale, active }: { doc: PDFDocumentProxy | null
   return <canvas ref={ref} aria-label={`${page + 1}쪽`} role="img" />;
 }
 
-function TermPop({ left, top, term, text, onClose, cite }: { left: number; top: number; term: string; text?: string; onClose: () => void; cite: Omit<CiteHandlers, "numbers"> }) {
+function TermPop({ left, top, term, text, onClose, cite, k }: { left: number; top: number; term: string; text?: string; onClose: () => void; cite: Omit<CiteHandlers, "numbers">; k: number }) {
   const ref = useDismiss(true, onClose);
   const float = useFloating("term", ref, { w: 220, h: 90 });
+  const [textSize] = usePopText();
   return (
-    <div ref={ref} className="term-pop" role="dialog" aria-label={term} style={{ left, top, ...float.style }} onClick={(e) => e.stopPropagation()}>
-      <h3 className="movable" onPointerDown={float.onHeadDown}>
-        {term}
-      </h3>
+    <div ref={ref} className="term-pop" role="dialog" aria-label={term} style={{ left, top, ...paperPopStyle(k, textSize, "0 0"), ...float.style }} onClick={(e) => e.stopPropagation()}>
+      <div className="term-head movable" onPointerDown={float.onHeadDown}>
+        <h3>{term}</h3>
+        <PopTextButton />
+      </div>
       <p>{text ? <Cited text={text} cite={{ ...cite, numbers: new Map() }} /> : "뜻을 찾는 중이에요"}</p>
       {float.grip}
     </div>
@@ -1331,11 +1355,18 @@ function TermPop({ left, top, term, text, onClose, cite }: { left: number; top: 
 }
 
 /** a pop-up card the reader can move by its header and resize from its corner */
-function Floating(props: { kind: string; className: string; label: string; style: React.CSSProperties; head: React.ReactNode; children: React.ReactNode }) {
+function Floating(props: { kind: string; className: string; label: string; style: React.CSSProperties; k: number; head: React.ReactNode; children: React.ReactNode }) {
   const ref = useRef<HTMLElement>(null);
   const float = useFloating(props.kind, ref);
+  const [textSize] = usePopText();
   return (
-    <section ref={ref} className={props.className} aria-label={props.label} style={{ ...props.style, ...float.style }} onClick={(e) => e.stopPropagation()}>
+    <section
+      ref={ref}
+      className={props.className}
+      aria-label={props.label}
+      style={{ ...props.style, ...paperPopStyle(props.k, textSize, "0 0"), ...float.style }}
+      onClick={(e) => e.stopPropagation()}
+    >
       <div className="head movable" onPointerDown={float.onHeadDown}>
         {props.head}
       </div>

@@ -1,5 +1,5 @@
 // Small shared pieces: icons, the silk ribbon, the wordmark, icon buttons, menus that close on outside click.
-import { useEffect, useRef, useState, type ReactNode, type ButtonHTMLAttributes } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type ButtonHTMLAttributes } from "react";
 import { ICONS, type IconName } from "./assets/icons";
 import { WORDMARK_INNER, WORDMARK_STROKE, WORDMARK_VIEWBOX } from "./assets/wordmark";
 import { GMARK_PATHS, GMARK_STROKE, GMARK_TILE, GMARK_VIEWBOX } from "./assets/gmark";
@@ -281,22 +281,25 @@ export function useFloating(kind: string, el: React.RefObject<HTMLElement | null
   };
 
   const onHeadDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || (e.target as Element).closest("button, input, textarea, a, select")) return;
+    if (e.button !== 0 || (e.target as Element).closest("button, input, textarea, a, select, .pop-text-menu")) return;
     const start = off;
     follow(e, (dx, dy) => setOff({ x: start.x + dx, y: start.y + dy }));
   };
 
   const onGripDown = (e: React.PointerEvent) => {
     if (e.button !== 0 || !el.current) return;
-    const box = el.current.getBoundingClientRect();
+    // a pop-up scaled with the paper is sized in its own units, so the corner stays under the pointer
+    const k = parseFloat(getComputedStyle(el.current).scale) || 1;
+    const w0 = el.current.offsetWidth;
+    const h0 = el.current.offsetHeight;
     if (top === null && getComputedStyle(el.current).bottom !== "auto") setTop(el.current.offsetTop);
-    let last = { w: box.width, h: box.height };
+    let last = { w: w0, h: h0 };
     follow(
       e,
       (dx, dy) => {
         last = {
-          w: Math.round(Math.min(Math.max(box.width + dx, min.w), window.innerWidth - 40)),
-          h: Math.round(Math.min(Math.max(box.height + dy, min.h), window.innerHeight - 60)),
+          w: Math.round(Math.min(Math.max(w0 + dx / k, min.w), (window.innerWidth - 40) / k)),
+          h: Math.round(Math.min(Math.max(h0 + dy / k, min.h), (window.innerHeight - 60) / k)),
         };
         setSize(last);
       },
@@ -317,4 +320,66 @@ export function useFloating(kind: string, el: React.RefObject<HTMLElement | null
   };
   const grip = <span className="pop-grip" aria-hidden="true" onPointerDown={onGripDown} />;
   return { style, onHeadDown, grip };
+}
+
+// ---- text size of the pop-ups on the paper: one setting for all of them ----------------------
+const POP_TEXT_KEY = "galpi:pop-text";
+const popTextListeners = new Set<() => void>();
+function readPopText(): number {
+  try {
+    const v = parseFloat(localStorage.getItem(POP_TEXT_KEY) || "");
+    return v >= 0.8 && v <= 1.6 ? v : 1;
+  } catch {
+    return 1;
+  }
+}
+export function usePopText(): [number, (v: number) => void] {
+  const v = useSyncExternalStore(
+    (cb) => {
+      popTextListeners.add(cb);
+      return () => popTextListeners.delete(cb);
+    },
+    readPopText,
+  );
+  const set = (n: number) => {
+    const next = Math.round(Math.min(1.6, Math.max(0.8, n)) * 10) / 10;
+    try {
+      localStorage.setItem(POP_TEXT_KEY, String(next));
+    } catch {
+      /* only a convenience */
+    }
+    popTextListeners.forEach((f) => f());
+  };
+  return [v, set];
+}
+
+/** the T at a pop-up's top right: makes the text of every pop-up smaller or larger */
+export function PopTextButton() {
+  const [open, setOpen] = useState(false);
+  const [v, set] = usePopText();
+  const ref = useDismiss(open, () => setOpen(false));
+  return (
+    <span className="pop-text">
+      <IconButton icon="text_t" label="글씨 크기" size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)} />
+      {open && (
+        <div ref={ref} className="pop-text-menu" role="group" aria-label="팝업 글씨 크기">
+          <button type="button" aria-label="글씨 작게" disabled={v <= 0.8} onClick={() => set(v - 0.1)}>
+            <span style={{ fontSize: 13 }}>가</span>
+          </button>
+          <span className="val" aria-live="polite">
+            {Math.round(v * 100)}%
+          </span>
+          <button type="button" aria-label="글씨 크게" disabled={v >= 1.6} onClick={() => set(v + 0.1)}>
+            <span style={{ fontSize: 18 }}>가</span>
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** how pop-ups sit on the paper: scaled with it, at the shared text size */
+export const PAPER_REF_SCALE = 1.2;
+export function paperPopStyle(k: number, text: number, origin: string): React.CSSProperties {
+  return { scale: k === 1 ? undefined : String(k), transformOrigin: origin, ["--pop-text" as string]: text, ["--pop-k" as string]: k } as React.CSSProperties;
 }
