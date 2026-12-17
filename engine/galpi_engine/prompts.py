@@ -115,6 +115,17 @@ SELECTED
 CONTEXT (the surrounding sentences)
 {context}"""
 
+CITE_TASK = """A reader clicked a citation in the paper. Explain in plain Korean why the paper cites these works at this point,
+and what each cited work is about, so the reader can decide whether to open it.
+Use only the passage and the information given below; if a cited work has no description, say what its title suggests and that you could not see its abstract.
+Two to five sentences in total, no lists, no preamble, and do not repeat the reference numbers as a heading.
+
+PASSAGE (where the citation appears)
+{context}
+
+CITED WORKS
+{cited}"""
+
 DEFINE_TASK = """Define the term "{term}" as it is used in this sentence of the paper, in one or two plain Korean sentences, no preamble.
 
 SENTENCE

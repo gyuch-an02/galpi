@@ -4,8 +4,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from "../engine";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
-import type { Analysis, Facet, Rect } from "../types";
+import type { Analysis, CitationMarker, Facet, Rect, RefEntry } from "../types";
 import { GMark, Icon, IconButton, Menu, useDismiss } from "../ui";
+import { RefPop } from "./RefPop";
 
 export interface CiteMark {
   id: string;
@@ -59,6 +60,7 @@ export function Desk(props: {
   onSectionSummary: (sectionId: string) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  onOpenPaper: (p: { sha: string; path?: string }) => void;
 }) {
   const { sha, idx, analysis, facetsOn, readingSid, currentSection, cites, pickMode } = props;
   const pages = idx.map.pages;
@@ -80,6 +82,8 @@ export function Desk(props: {
   const [card, setCard] = useState<Card | null>(null);
   const [more, setMore] = useState("");
   const [term, setTerm] = useState<{ i: number; text?: string } | null>(null);
+  const [refData, setRefData] = useState<{ markers: CitationMarker[]; entries: Map<number, RefEntry> } | null>(null);
+  const [refPop, setRefPop] = useState<number | null>(null);
   const [tr, setTr] = useState<TrPanel | null>(null);
   const [trHover, setTrHover] = useState<string | null>(null);
   const [flash, setFlash] = useState<{ id: string; n: number } | null>(null);
@@ -105,6 +109,23 @@ export function Desk(props: {
       loaded?.loadingTask.destroy();
     };
   }, [sha]);
+
+  // ---- citations in the text (found once per paper by the engine) --------------
+  useEffect(() => {
+    let dead = false;
+    api
+      .citations(sha)
+      .then((r) => !dead && setRefData({ markers: r.markers, entries: new Map(r.refs.map((e) => [e.n, e])) }))
+      .catch(() => {});
+    return () => {
+      dead = true;
+    };
+  }, [sha]);
+  const markersByPage = useMemo(() => {
+    const m = new Map<number, number[]>();
+    refData?.markers.forEach((mk, i) => m.set(mk.page, [...(m.get(mk.page) ?? []), i]));
+    return m;
+  }, [refData]);
 
   // ---- layout ---------------------------------------------------------------
   const maxW = useMemo(() => Math.max(...pages.map((p) => p[0])), [pages]);
@@ -263,6 +284,7 @@ export function Desk(props: {
       if (e.key === "Escape") {
         clearSel();
         setTerm(null);
+        setRefPop(null);
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
@@ -282,10 +304,11 @@ export function Desk(props: {
   }, [clearSel, zoomTo, s]);
 
   const onPageClick = (page: number, e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("button, input, .pcard, .term-pop, .pickbar")) return;
+    if ((e.target as HTMLElement).closest("button, input, .pcard, .term-pop, .ref-pop, .pickbar")) return;
     const box = e.currentTarget.getBoundingClientRect();
     const hit = hitTest(idx, page, (e.clientX - box.left) / s, (e.clientY - box.top) / s);
     setTerm(null);
+    setRefPop(null);
     if (!hit) return clearSel();
     if (pickMode) return props.onPickSentence(hit.id);
     if (e.shiftKey && sel.length) setSel(range(idx, sel[0], hit.id));
@@ -414,6 +437,30 @@ export function Desk(props: {
             {cite}
           </span>,
         );
+      }
+    }
+    // in-text citations: open the reference pop-up (not in pick mode, where clicks choose sentences)
+    if (!pickMode) {
+      for (const i of markersByPage.get(p) ?? []) {
+        const mk = refData!.markers[i];
+        mk.rects.forEach((r, k) => {
+          if (r[0] !== p) return;
+          out.push(
+            <button
+              key={`r${i}-${k}`}
+              type="button"
+              className={`ref-hit ${refPop === i ? "on" : ""}`}
+              aria-label={`참고문헌 ${mk.refs.map((n) => refData!.entries.get(n)?.label ?? n).join(", ")} 보기`}
+              style={{ left: r[1] * s - 1.5, top: r[2] * s - 1, width: (r[3] - r[1]) * s + 3, height: (r[4] - r[2]) * s + 2 }}
+              onClick={(e) => {
+                e.stopPropagation();
+                clearSel();
+                setTerm(null);
+                setRefPop(refPop === i ? null : i);
+              }}
+            />,
+          );
+        });
       }
     }
     // terms
@@ -606,6 +653,30 @@ export function Desk(props: {
     return out;
   };
 
+  const refUi = (p: number) => {
+    if (refPop === null || !refData) return null;
+    const mk = refData.markers[refPop];
+    if (!mk || mk.page !== p) return null;
+    const [pw, ph] = pages[p];
+    const r = mk.rects[0];
+    const width = 420;
+    // near the bottom of a page the pop-up opens upward, so it is not cut off at the end of the paper
+    const upward = r[4] * s + 520 > ph * s && r[2] * s > 300;
+    return (
+      <RefPop
+        key={`ref${refPop}`}
+        sha={sha}
+        marker={mk}
+        entries={refData.entries}
+        left={Math.max(8, Math.min(r[1] * s - 24, pw * s - width - 8))}
+        top={upward ? undefined : r[4] * s + 8}
+        bottom={upward ? ph * s - r[2] * s + 8 : undefined}
+        onClose={() => setRefPop(null)}
+        onOpenPaper={props.onOpenPaper}
+      />
+    );
+  };
+
   const termUi = (p: number) => {
     if (!term || !analysis) return null;
     const t = analysis.terms[term.i];
@@ -773,6 +844,7 @@ export function Desk(props: {
                     {layer(p)}
                     {pickUi(p)}
                     {termUi(p)}
+                    {refUi(p)}
                   </div>
                 )}
               </div>

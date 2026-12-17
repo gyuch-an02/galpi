@@ -12,7 +12,11 @@ from typing import AsyncIterator
 from . import prompts
 from .brain import DEFAULT_MODEL, BrainError
 from .pdfmap import PaperMap, Section, Sentence, build_map, numbered_text, sha256_file
+from .refs import find_citations
+from .scholar import ScholarError
 from .store import MAP_VERSION, Store
+
+REFS_VERSION = 1  # bump when citation finding changes
 
 PAPER_CHAR_LIMIT = 420_000  # about 100k tokens of paper text
 CITE = re.compile(r"\[(s\d{4})\]")
@@ -37,11 +41,14 @@ def _has_pdf(d: Path, depth: int) -> bool:
     return False
 
 class Service:
-    def __init__(self, store: Store, brain):
+    def __init__(self, store: Store, brain, scholar=None, papers_dir: Path | None = None):
         self.store = store
         self.brain = brain
+        self.scholar = scholar
+        self.papers_dir = papers_dir or Path.home() / "Documents" / "Galpi"
         self._maps: dict[str, PaperMap] = {}
         self._analysis_locks: dict[str, asyncio.Lock] = {}
+        self._refs_locks: dict[str, asyncio.Lock] = {}
 
     # papers -------------------------------------------------------------------
     def open_paper(self, path: str) -> dict:
@@ -212,6 +219,131 @@ class Service:
             raise ValueError("고른 파일이 이 논문과 다른 파일이에요. 같은 PDF를 골라 주세요.")
         self.store.set_path(sha, str(p))
         return {"ok": True}
+
+    # citations ----------------------------------------------------------------
+    async def citations(self, sha: str) -> dict:
+        """The paper's reference list and where its text cites each entry."""
+        key = f"refs:{sha[:16]}:{REFS_VERSION}"
+        hit = self.store.cache_get(key)
+        if hit is not None:
+            return hit
+        lock = self._refs_locks.setdefault(sha, asyncio.Lock())
+        async with lock:
+            hit = self.store.cache_get(key)
+            if hit is not None:
+                return hit
+            pm = self._map(sha)
+            path = self.paper_path(sha)
+            out = await asyncio.get_running_loop().run_in_executor(None, find_citations, path, pm.sentences)
+            self.store.cache_put(key, out)
+            return out
+
+    def _need_scholar(self):
+        if self.scholar is None:
+            raise ScholarError("이 엔진은 Semantic Scholar에 연결할 수 없어요.", "offline")
+
+    async def resolve_refs(self, sha: str, ns: list[int]) -> dict:
+        """Look up the cited papers on Semantic Scholar. One failure does not hide the others."""
+        self._need_scholar()
+        refs = {r["n"]: r for r in (await self.citations(sha))["refs"]}
+        out = []
+        for n in ns[:12]:
+            r = refs.get(n)
+            if not r:
+                continue
+            item = {"n": n, "label": r["label"], "text": r["text"], "paper": None}
+            try:
+                item["paper"] = await self.scholar.resolve(r["text"], r.get("ids"))
+                if item["paper"]:
+                    item["inLibrary"] = self._library_match(item["paper"])
+            except ScholarError as e:
+                item["error"] = str(e)
+                item["errorKind"] = e.kind
+            out.append(item)
+        return {"refs": out}
+
+    def _library_match(self, paper: dict) -> str | None:
+        """The sha of a library paper with the same title, if the user already has it."""
+        want = re.sub(r"[^a-z0-9]+", " ", (paper.get("title") or "").lower()).strip()
+        if len(want) < 8:
+            return None
+        for p in self.store.library():
+            have = re.sub(r"[^a-z0-9]+", " ", (p.get("title") or "").lower()).strip()
+            if have == want:
+                return p["sha"]
+        return None
+
+    async def add_ref(self, sha: str, n: int, folder: int | None = None, same_folder: bool = True) -> dict:
+        """Download a cited paper's open PDF into Galpi's papers folder and add it to the library."""
+        self._need_scholar()
+        refs = {r["n"]: r for r in (await self.citations(sha))["refs"]}
+        r = refs.get(n)
+        if not r:
+            raise ValueError("그 참고문헌을 찾지 못했어요.")
+        paper = await self.scholar.resolve(r["text"], r.get("ids"))
+        if not paper or not paper.get("pdf"):
+            raise ScholarError("이 논문은 공개된 PDF가 없어요. ‘논문 보기’로 웹에서 열어 주세요.", "pdf")
+        have = self._library_match(paper)
+        if have:
+            return {"sha": have, "path": self.paper_path(have), "already": True}
+        path, last = None, None
+        for url in paper.get("pdfs") or [paper["pdf"]]:
+            try:
+                path = await self.scholar.download_pdf(url, self.papers_dir, paper.get("title") or "paper")
+                break
+            except ScholarError as e:
+                last = e
+        if path is None:
+            raise last or ScholarError("PDF를 받지 못했어요.", "pdf")
+        if folder is None and same_folder:
+            row = next((p for p in self.store.library() if p["sha"] == sha), None)
+            folder = row.get("folder") if row else None
+        res = await asyncio.get_running_loop().run_in_executor(None, self.add_papers, [str(path)], folder)
+        if not res["added"]:
+            path.unlink(missing_ok=True)
+            raise ValueError("받은 PDF를 열 수 없었어요. ‘논문 보기’로 웹에서 열어 주세요.")
+        return {"sha": res["added"][0], "path": str(path), "already": False}
+
+    async def cite_explain(self, sha: str, ns: list[int], sid: str | None, model: str = "haiku") -> dict:
+        """Why the paper cites these works at this spot, from the sentence and what each cited paper is about."""
+        pm = self._map(sha)
+        refs = {r["n"]: r for r in (await self.citations(sha))["refs"]}
+        ns = [n for n in ns if n in refs][:8]
+        if not ns:
+            raise ValueError("no references")
+        key = _key("citex", sha, [sid or "", *map(str, ns)])
+        hit = self.store.cache_get(key)
+        if hit:
+            return hit
+        order = [s.id for s in pm.sentences]
+        by = {s.id: s for s in pm.sentences}
+        ctx = ""
+        if sid in by:
+            i = order.index(sid)
+            ctx = "\n".join(by[x].text for x in order[max(0, i - 2): i + 2])
+        cited = []
+        for n in ns:
+            r = refs[n]
+            line = f"[{r['label'] or n}] {r['text']}"
+            if self.scholar is not None:
+                try:
+                    p = await self.scholar.resolve(r["text"], r.get("ids"))
+                except ScholarError:
+                    p = None
+                if p:
+                    about = p.get("tldr") or (p.get("abstract") or "")[:900]
+                    line += f"\n    Title: {p['title']} ({p.get('year') or ''})\n    About: {about}"
+            cited.append(line)
+        text = ""
+        async for d in self.brain.stream(
+            prompts.ANALYZE_SYSTEM,
+            prompts.CITE_TASK.format(context=ctx or "(not found)", cited="\n".join(cited)),
+            model,
+        ):
+            text += d
+        out = {"ns": ns, "text": text.strip()}
+        self.store.cache_put(key, out)
+        return out
 
     # analysis -----------------------------------------------------------------
     async def analyze(self, sha: str, force: bool = False, model: str = DEFAULT_MODEL) -> dict:

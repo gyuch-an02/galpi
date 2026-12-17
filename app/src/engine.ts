@@ -1,5 +1,5 @@
 // Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, LibraryPaper, Folder, OpenedPaper, RecentPaper, Scope } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, Folder, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
 
 export interface EngineInfo {
   port: number;
@@ -79,6 +79,12 @@ export const api = {
     call<{ added: string[]; failed: { path: string; error: string }[]; folders: number }>("POST", "/library/add", { paths, folder }),
   movePapers: (shas: string[], folder: number | null) => call("POST", "/library/move", { shas, folder }),
   folders: () => call<{ folders: Folder[] }>("GET", "/folders"),
+  citations: (sha: string) => call<{ refs: RefEntry[]; markers: CitationMarker[] }>("GET", `/papers/${sha}/citations`),
+  refs: (sha: string, ns: number[]) => call<{ refs: ResolvedRef[] }>("POST", `/papers/${sha}/refs`, { ns }),
+  addRef: (sha: string, n: number) => call<{ sha: string; path: string; already: boolean }>("POST", `/papers/${sha}/refs/${n}/add`, {}),
+  citeExplain: (sha: string, ns: number[], sid: string | null) => call<{ ns: number[]; text: string }>("POST", `/papers/${sha}/cite-explain`, { ns, sid }),
+  s2Key: () => call<{ set: boolean }>("GET", "/settings/s2key"),
+  setS2Key: (key: string | null) => call<{ set: boolean }>("PUT", "/settings/s2key", { key }),
   createFolder: (name: string, parent: number | null) => call<{ id: number }>("POST", "/folders", { name, parent }),
   updateFolder: (id: number, patch: { name?: string; parent?: number | null }) => call("PATCH", `/folders/${id}`, patch),
   deleteFolder: (id: number) => call("DELETE", `/folders/${id}`),

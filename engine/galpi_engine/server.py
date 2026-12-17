@@ -12,6 +12,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .brain import MODELS, BrainError
+from .scholar import ScholarError
 
 log = logging.getLogger("galpi.server")
 
@@ -62,6 +63,8 @@ def make_app(service, token: str | None = None) -> web.Application:
         try:
             resp = await handler(request)
         except BrainError as e:
+            resp = web.json_response({"error": str(e), "kind": e.kind}, status=502)
+        except ScholarError as e:
             resp = web.json_response({"error": str(e), "kind": e.kind}, status=502)
         except FileNotFoundError as e:
             resp = web.json_response({"error": f"파일을 찾을 수 없어요: {e}"}, status=404)
@@ -116,6 +119,34 @@ def make_app(service, token: str | None = None) -> web.Application:
         body = await request.json()
         folder = body.get("folder")
         return web.json_response(service.move_papers(list(body.get("shas", [])), int(folder) if folder is not None else None))
+
+    async def citations(request):
+        return web.json_response(await service.citations(request.match_info["sha"]))
+
+    async def refs(request):
+        body = await request.json()
+        return web.json_response(await service.resolve_refs(request.match_info["sha"], [int(n) for n in body.get("ns", [])]))
+
+    async def ref_add(request):
+        body = await request.json() if request.can_read_body else {}
+        folder = body.get("folder")
+        return web.json_response(
+            await service.add_ref(request.match_info["sha"], int(request.match_info["n"]), int(folder) if folder is not None else None)
+        )
+
+    async def cite_explain(request):
+        body = await request.json()
+        res = await service.cite_explain(request.match_info["sha"], [int(n) for n in body.get("ns", [])], body.get("sid"), body.get("model") or "haiku")
+        return web.json_response(res)
+
+    async def s2key_get(_):
+        return web.json_response({"set": bool(service.scholar and service.scholar.key())})
+
+    async def s2key_put(request):
+        body = await request.json()
+        if service.scholar:
+            service.scholar.set_key(body.get("key"))
+        return web.json_response({"set": bool(service.scholar and service.scholar.key())})
 
     async def folders(_):
         return web.json_response({"folders": service.folders()})
@@ -204,6 +235,12 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_get("/library", library)
     r.add_post("/library/add", library_add)
     r.add_post("/library/move", library_move)
+    r.add_get("/papers/{sha}/citations", citations)
+    r.add_post("/papers/{sha}/refs", refs)
+    r.add_post("/papers/{sha}/refs/{n}/add", ref_add)
+    r.add_post("/papers/{sha}/cite-explain", cite_explain)
+    r.add_get("/settings/s2key", s2key_get)
+    r.add_put("/settings/s2key", s2key_put)
     r.add_get("/folders", folders)
     r.add_post("/folders", folder_create)
     r.add_patch("/folders/{id}", folder_update)

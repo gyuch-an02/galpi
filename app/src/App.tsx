@@ -250,6 +250,21 @@ export default function App() {
 
   const viewFolder = typeof libView === "number" ? libView : null;
 
+  /** Open a library paper in a tab: by its path, or by looking the path up from its sha. */
+  const openPaper = async ({ sha, path }: { sha: string; path?: string }) => {
+    if (tabs.some((t) => t.sha === sha)) return setActive(sha);
+    let p = path;
+    if (!p) {
+      try {
+        p = (await api.library()).papers.find((x) => x.sha === sha)?.path;
+      } catch {
+        /* handled below */
+      }
+    }
+    if (p) await openPath(p);
+    refreshLibrary();
+  };
+
   const addDialog = async () => {
     const paths = await pickPdfs(true);
     if (paths.length) addPaths(paths, active !== null, active === null ? viewFolder : null);
@@ -442,7 +457,14 @@ export default function App() {
         onLibrary={() => setActive(null)}
       />
       {current ? (
-        <PaperView key={current.sha + ":" + (current.reading ?? "")} opened={current} loggedIn={loggedIn} onAuthProblem={refreshAuth} footer={footer} />
+        <PaperView
+          key={current.sha + ":" + (current.reading ?? "")}
+          opened={current}
+          loggedIn={loggedIn}
+          onAuthProblem={refreshAuth}
+          footer={footer}
+          onOpenPaper={openPaper}
+        />
       ) : (
         <div className="body">
           <Library

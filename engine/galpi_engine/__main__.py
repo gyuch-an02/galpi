@@ -27,10 +27,36 @@ def default_data_dir() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "galpi"
 
 
+def documents_dir() -> Path:
+    """The user's Documents folder (wherever Windows has moved it, OneDrive included)."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            import uuid
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD), ("Data4", ctypes.c_ubyte * 8)]
+
+            u = uuid.UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")  # FOLDERID_Documents
+            g = GUID(u.fields[0], u.fields[1], u.fields[2], (ctypes.c_ubyte * 8)(*u.bytes[8:]))
+            out = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) == 0:
+                path = Path(out.value)
+                ctypes.windll.ole32.CoTaskMemFree(out)
+                return path
+        except Exception:  # noqa: BLE001  fall back to the usual place
+            pass
+    return Path.home() / "Documents"
+
+
 async def run(port: int, data: Path, fake: bool, token: str | None):
+    from .scholar import Scholar
+
     store = Store(data)
     brain = (FakeBrain if fake else ClaudeBrain)(data / "work")
-    service = Service(store, brain)
+    scholar = Scholar(store, data / "s2key.txt")
+    service = Service(store, brain, scholar, documents_dir() / "Galpi")
     token = token or secrets.token_urlsafe(24)
     app = make_app(service, token)
     runner = web.AppRunner(app, access_log=None)
@@ -47,6 +73,7 @@ async def run(port: int, data: Path, fake: bool, token: str | None):
         await asyncio.Event().wait()
     else:
         await loop.run_in_executor(None, sys.stdin.read)
+    await scholar.close()
     await runner.cleanup()
 
 
@@ -67,6 +94,8 @@ def selftest():
     from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport  # noqa: F401
 
     from .brain import ClaudeBrain
+    from .refs import find_citations  # noqa: F401
+    from .scholar import Scholar  # noqa: F401
 
     brain = ClaudeBrain(Path(os.environ.get("TEMP", "/tmp")) / "galpi-selftest")
     # the build machine has no Claude Code, so a stand-in path checks everything up to starting it

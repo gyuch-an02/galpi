@@ -137,3 +137,53 @@ def test_folders(service, tmp_path):
     assert service.store.folder(fs["Methods"]["id"])["parent"] == top
     assert all(p["folder"] == fs["Methods"]["id"] for p in service.library())
     assert len(service.library()) == 2
+
+
+def test_citations_and_titles(service):
+    from galpi_engine.scholar import _matches, title_candidates
+
+    sha = service.open_paper(str(FIX))["sha"]
+    res = asyncio.run(service.citations(sha))
+    assert set(res) >= {"refs", "markers"}
+    assert title_candidates("Nijman, S. M. Synthetic lethality: General principles, utility and detection using genetic screens in human cells. FEBS Lett. 585, 1–6 (2011).")[0].startswith("Synthetic lethality")
+    assert title_candidates("Ashish Vaswani, Noam Shazeer, and Niki Parmar. Attention is all you need. In Advances in NeurIPS, 2017.")[0] == "Attention is all you need"
+    assert title_candidates('K. He, X. Zhang, "Deep residual learning for image recognition," in CVPR, 2016.')[0] == "Deep residual learning for image recognition"
+    assert _matches("Jianpeng Cheng. Long short- term memory-networks for machine reading. arXiv 2016", "Long Short-Term Memory-Networks for Machine Reading")
+    assert not _matches("Jianpeng Cheng. Long short-term memory-networks for machine reading.", "Attention is all you need")
+
+
+def test_resolve_and_add_ref(service, tmp_path, monkeypatch):
+    """The lookup goes through the Scholar client; here it answers from a stand-in."""
+    from galpi_engine.scholar import Scholar, simplify
+
+    sha = service.open_paper(str(FIX))["sha"]
+    fake_refs = {"refs": [{"n": 1, "label": "1", "text": "A. Author. A great paper about testing. J. Tests 1, 1 (2020).", "ids": {}}], "markers": []}
+    service.store.cache_put(f"refs:{sha[:16]}:1", fake_refs)
+    sch = Scholar(service.store, tmp_path / "key.txt")
+    calls = []
+
+    async def fake_call(method, path, params=None, body=None):
+        calls.append(path)
+        if path == "/paper/search/match":
+            return {"data": [{"paperId": "x", "title": "A Great Paper About Testing", "year": 2020, "externalIds": {"ArXiv": "2001.00001"}, "authors": [{"name": "A. Author"}]}]}
+        return None
+
+    async def fake_download(url, dest, title):
+        dest.mkdir(parents=True, exist_ok=True)
+        p = dest / "A Great Paper About Testing.pdf"
+        p.write_bytes(FIX.read_bytes().replace(b"%%EOF", b"%%EOF\n% downloaded"))
+        return p
+
+    monkeypatch.setattr(sch, "_call", fake_call)
+    monkeypatch.setattr(sch, "download_pdf", fake_download)
+    service.scholar = sch
+    service.papers_dir = tmp_path / "papers"
+    out = asyncio.run(service.resolve_refs(sha, [1]))["refs"][0]
+    assert out["paper"]["title"] == "A Great Paper About Testing" and out["paper"]["pdf"] == "https://arxiv.org/pdf/2001.00001"
+    asyncio.run(service.resolve_refs(sha, [1]))
+    assert calls.count("/paper/search/match") == 1  # the second lookup came from the cache
+    added = asyncio.run(service.add_ref(sha, 1))
+    assert not added["already"] and Path(added["path"]).exists()
+    assert len(service.library()) == 2
+    text = asyncio.run(service.cite_explain(sha, [1], None))["text"]
+    assert text

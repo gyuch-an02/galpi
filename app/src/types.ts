@@ -98,3 +98,51 @@ export interface Folder {
   parent: number | null;
   created: number;
 }
+
+/** An entry of the paper's reference list. */
+export interface RefEntry {
+  n: number;
+  label: string | null;
+  text: string;
+  ids: { doi?: string; arxiv?: string };
+  page: number;
+  rects: number[][];
+}
+
+/** A place in the text that cites one or more entries ([3, 5–7] is one marker). */
+export interface CitationMarker {
+  page: number;
+  rects: number[][];
+  refs: number[];
+  sid: string | null;
+}
+
+/** A cited paper as Semantic Scholar knows it. */
+export interface ScholarPaper {
+  paperId: string;
+  title: string;
+  year: number | null;
+  venue: string;
+  authors: string[];
+  moreAuthors: number;
+  abstract: string;
+  tldr: string;
+  citations: number;
+  influential: number;
+  pdf: string | null;
+  pdfs?: string[];
+  web: string | null;
+  s2: string | null;
+  doi: string | null;
+  arxiv: string | null;
+}
+
+export interface ResolvedRef {
+  n: number;
+  label: string | null;
+  text: string;
+  paper: ScholarPaper | null;
+  inLibrary?: string | null;
+  error?: string;
+  errorKind?: string;
+}

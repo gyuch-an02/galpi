@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Analysis, AuthStatus, Facet } from "../types";
 import { FACETS, FACET_CLASS, FACET_LABEL, splitTitle, type PaperIndex } from "../paper";
 import { Icon, IconButton, Menu, Ribbon, useDismiss } from "../ui";
 import type { UpdateInfo } from "../lib/updater";
 import { api } from "../engine";
+import { openExternal } from "../lib/open";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -195,6 +196,12 @@ export function SideFooter(props: {
       ? "Claude Code를 찾지 못했어요"
       : "Claude 로그인이 필요해요";
   const [logMsg, setLogMsg] = useState("");
+  const [s2Set, setS2Set] = useState<boolean | null>(null);
+  const [s2Edit, setS2Edit] = useState(false);
+  const [s2Draft, setS2Draft] = useState("");
+  useEffect(() => {
+    if (open && s2Set === null) api.s2Key().then((r) => setS2Set(r.set)).catch(() => {});
+  }, [open, s2Set]);
 
   return (
     <>
@@ -243,11 +250,54 @@ export function SideFooter(props: {
             ))}
           </div>
           <h3 style={{ marginTop: 4 }}>Claude 계정</h3>
-          <p className="settings line" style={{ margin: 0 }}>
+          <p className="line" style={{ margin: 0 }}>
             {on ? "이 PC의 Claude Code 로그인을 써요. 질문과 요약은 내 구독 한도 안에서 처리돼요." : label}
           </p>
           <button type="button" className="action" onClick={onLogin}>
             {on ? "다른 계정으로 로그인" : "로그인"}
+          </button>
+          <h3 style={{ marginTop: 4 }}>Semantic Scholar</h3>
+          <p className="line" style={{ margin: 0 }}>
+            인용한 논문의 정보를 찾을 때 써요. 키 없이도 되지만, 무료 API 키를 넣으면 기다리는 일이 줄어요.
+          </p>
+          {s2Set === true && !s2Edit ? (
+            <div className="key-row">
+              <span className="line">키를 넣어 두었어요.</span>
+              <button type="button" className="action" onClick={() => setS2Edit(true)}>
+                바꾸기
+              </button>
+              <button
+                type="button"
+                className="action"
+                onClick={async () => {
+                  const r = await api.setS2Key(null).catch(() => null);
+                  if (r) setS2Set(r.set);
+                }}
+              >
+                지우기
+              </button>
+            </div>
+          ) : (
+            <form
+              className="key-row"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const r = await api.setS2Key(s2Draft.trim() || null).catch(() => null);
+                if (r) {
+                  setS2Set(r.set);
+                  setS2Edit(false);
+                  setS2Draft("");
+                }
+              }}
+            >
+              <input type="password" aria-label="Semantic Scholar API 키" placeholder="API 키" value={s2Draft} onChange={(e) => setS2Draft(e.target.value)} autoComplete="off" />
+              <button type="submit" className="action" disabled={!s2Draft.trim()}>
+                저장
+              </button>
+            </form>
+          )}
+          <button type="button" className="action link" onClick={() => openExternal("https://www.semanticscholar.org/product/api")}>
+            무료 API 키 받는 곳 열기
           </button>
           <h3 style={{ marginTop: 4 }}>버전 {props.version}</h3>
           <button

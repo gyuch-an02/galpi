@@ -24,7 +24,13 @@ function loadPref<T>(key: string, fallback: T): T {
   }
 }
 
-export function PaperView(props: { opened: OpenedPaper; loggedIn: boolean; onAuthProblem: () => void; footer: React.ReactNode }) {
+export function PaperView(props: {
+  opened: OpenedPaper;
+  loggedIn: boolean;
+  onAuthProblem: () => void;
+  footer: React.ReactNode;
+  onOpenPaper: (p: { sha: string; path?: string }) => void;
+}) {
   const { opened, loggedIn } = props;
   const sha = opened.sha;
   const idx = useMemo(() => buildIndex(opened.map), [opened.map]);
@@ -230,6 +236,7 @@ export function PaperView(props: { opened: OpenedPaper; loggedIn: boolean; onAut
         }}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onOpenPaper={props.onOpenPaper}
       />
       <Resizer
         label="도우미 패널 폭"
