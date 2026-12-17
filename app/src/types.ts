@@ -88,4 +88,13 @@ export interface LibraryPaper {
   progress: number;
   pages: number | null;
   exists: boolean;
+  folder: number | null;
+}
+
+/** One of Galpi's own folders in the library. Folders never move the PDF files on disk. */
+export interface Folder {
+  id: number;
+  name: string;
+  parent: number | null;
+  created: number;
 }

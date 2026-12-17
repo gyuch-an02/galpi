@@ -99,3 +99,41 @@ def test_library_add_remove_relocate(service, tmp_path):
     service.store.add_message(sha, "user", "q")
     service.remove_paper(sha)
     assert service.library() == [] and service.store.messages(sha) == []
+
+
+def test_folders(service, tmp_path):
+    # a disk folder with a nested folder, an empty folder and a non-PDF file
+    root = tmp_path / "Reading list"
+    (root / "Methods").mkdir(parents=True)
+    (root / "Empty").mkdir()
+    (root / "notes.txt").write_text("x")
+    (root / "a.pdf").write_bytes(FIX.read_bytes())
+    other = (root / "Methods" / "b.pdf")
+    other.write_bytes(FIX.read_bytes().replace(b"%%EOF", b"%%EOF\n% another copy"))
+    res = service.add_papers([str(root)])
+    assert res["folders"] == 2 and len(res["added"]) == 2 and not res["failed"]
+    fs = {f["name"]: f for f in service.folders()}
+    assert set(fs) == {"Reading list", "Methods"} and fs["Methods"]["parent"] == fs["Reading list"]["id"]
+    by_sha = {p["sha"]: p for p in service.library()}
+    assert sorted(p["folder"] for p in by_sha.values()) == sorted([fs["Reading list"]["id"], fs["Methods"]["id"]])
+    # importing the same folder again reuses it
+    assert service.add_papers([str(root)])["folders"] == 0 and len(service.folders()) == 2
+
+    top = service.create_folder("  Top  ")["id"]
+    with pytest.raises(ValueError):
+        service.create_folder("top")
+    with pytest.raises(ValueError):
+        service.update_folder(fs["Reading list"]["id"], parent=fs["Methods"]["id"])  # into its own subfolder
+    service.update_folder(fs["Reading list"]["id"], name="Reading", parent=top)
+    assert service.store.folder(fs["Reading list"]["id"])["parent"] == top
+
+    sha_a = [s for s, p in by_sha.items() if p["folder"] == fs["Reading list"]["id"]][0]
+    service.move_papers([sha_a], None)
+    assert {p["sha"]: p["folder"] for p in service.library()}[sha_a] is None
+    service.move_papers([sha_a], fs["Methods"]["id"])
+
+    # deleting a folder moves what was inside up one level and keeps the papers
+    service.delete_folder(fs["Reading list"]["id"])
+    assert service.store.folder(fs["Methods"]["id"])["parent"] == top
+    assert all(p["folder"] == fs["Methods"]["id"] for p in service.library())
+    assert len(service.library()) == 2

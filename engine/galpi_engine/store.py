@@ -34,6 +34,12 @@ CREATE TABLE IF NOT EXISTS cache (
   value TEXT,
   created REAL
 );
+CREATE TABLE IF NOT EXISTS folders (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  parent INTEGER,
+  created REAL
+);
 """
 
 MAP_VERSION = 5  # bump when the sentence map format or rules change
@@ -47,7 +53,7 @@ class Store:
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.executescript(SCHEMA)
         cols = {r[1] for r in self.db.execute("PRAGMA table_info(papers)")}
-        for col, typ in (("progress", "REAL"), ("pages", "INTEGER")):
+        for col, typ in (("progress", "REAL"), ("pages", "INTEGER"), ("folder", "INTEGER")):
             if col not in cols:
                 self.db.execute(f"ALTER TABLE papers ADD COLUMN {col} {typ}")
         self.db.commit()
@@ -105,10 +111,10 @@ class Store:
 
     def library(self) -> list[dict]:
         rows = self.db.execute(
-            "SELECT sha, path, title, added, opened, analysis_json, progress, pages FROM papers ORDER BY opened DESC"
+            "SELECT sha, path, title, added, opened, analysis_json, progress, pages, folder FROM papers ORDER BY opened DESC"
         ).fetchall()
         out = []
-        for sha, path, title, added, opened, analysis, progress, pages in rows:
+        for sha, path, title, added, opened, analysis, progress, pages, folder in rows:
             claim = ""
             if analysis:
                 try:
@@ -116,8 +122,52 @@ class Store:
                 except ValueError:
                     pass
             out.append(dict(sha=sha, path=path, title=title, added=added, opened=opened, analyzed=bool(analysis),
-                            core_claim=claim, progress=progress or 0.0, pages=pages))
+                            core_claim=claim, progress=progress or 0.0, pages=pages, folder=folder))
         return out
+
+    def set_folder(self, shas: list[str], folder: int | None):
+        with self._lock:
+            self.db.executemany("UPDATE papers SET folder=? WHERE sha=?", [(folder, sha) for sha in shas])
+            self.db.commit()
+
+    # folders --------------------------------------------------------------
+    # Galpi's own folders for tidying the library. They never move or touch the PDF files.
+    def folders(self) -> list[dict]:
+        rows = self.db.execute("SELECT id, name, parent, created FROM folders ORDER BY name COLLATE NOCASE").fetchall()
+        return [dict(id=r[0], name=r[1], parent=r[2], created=r[3]) for r in rows]
+
+    def folder(self, fid: int) -> dict | None:
+        r = self.db.execute("SELECT id, name, parent, created FROM folders WHERE id=?", (fid,)).fetchone()
+        return dict(id=r[0], name=r[1], parent=r[2], created=r[3]) if r else None
+
+    def find_folder(self, name: str, parent: int | None) -> int | None:
+        r = self.db.execute(
+            "SELECT id FROM folders WHERE name=? COLLATE NOCASE AND parent IS ?", (name, parent)
+        ).fetchone()
+        return r[0] if r else None
+
+    def create_folder(self, name: str, parent: int | None) -> int:
+        with self._lock:
+            cur = self.db.execute("INSERT INTO folders(name, parent, created) VALUES(?,?,?)", (name, parent, time.time()))
+            self.db.commit()
+            return cur.lastrowid
+
+    def update_folder(self, fid: int, name: str, parent: int | None):
+        with self._lock:
+            self.db.execute("UPDATE folders SET name=?, parent=? WHERE id=?", (name, parent, fid))
+            self.db.commit()
+
+    def delete_folder(self, fid: int):
+        """Remove a folder; what was inside (papers and folders) moves up one level."""
+        with self._lock:
+            row = self.db.execute("SELECT parent FROM folders WHERE id=?", (fid,)).fetchone()
+            if not row:
+                return
+            up = row[0]
+            self.db.execute("UPDATE papers SET folder=? WHERE folder=?", (up, fid))
+            self.db.execute("UPDATE folders SET parent=? WHERE parent=?", (up, fid))
+            self.db.execute("DELETE FROM folders WHERE id=?", (fid,))
+            self.db.commit()
 
     def delete_paper(self, sha: str):
         """Forget a paper: its map, summary, conversation and cached answers. The PDF file is not touched."""

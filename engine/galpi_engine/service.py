@@ -18,6 +18,24 @@ PAPER_CHAR_LIMIT = 420_000  # about 100k tokens of paper text
 CITE = re.compile(r"\[(s\d{4})\]")
 
 
+
+MAX_IMPORT = 500  # PDFs in one add, so a mistaken drop of a huge folder stops early
+
+
+def _has_pdf(d: Path, depth: int) -> bool:
+    """Whether a disk folder holds a PDF somewhere within `depth` levels, so empty folders are not imported."""
+    try:
+        for e in d.iterdir():
+            if e.name.startswith(".") or e.is_symlink():
+                continue
+            if e.is_file() and e.suffix.lower() == ".pdf":
+                return True
+            if depth > 0 and e.is_dir() and _has_pdf(e, depth - 1):
+                return True
+    except OSError:
+        return False
+    return False
+
 class Service:
     def __init__(self, store: Store, brain):
         self.store = store
@@ -78,15 +96,109 @@ class Service:
             r["exists"] = Path(r["path"]).exists()
         return rows
 
-    def add_papers(self, paths: list[str]) -> dict:
-        added, failed = [], []
+    def add_papers(self, paths: list[str], folder: int | None = None) -> dict:
+        """Add PDFs, and whole folders of PDFs, to the library. A PDF goes into `folder`;
+        a disk folder becomes a Galpi folder of the same name under `folder`, its subfolders too."""
+        if folder is not None:
+            self._folder_or_raise(folder)
+        out = {"added": [], "failed": [], "folders": 0}
+        budget = [MAX_IMPORT]
         for path in paths:
-            try:
-                opened = self.open_paper(path)
-                added.append(opened["sha"])
-            except Exception as e:  # noqa: BLE001  one bad file does not stop the rest
-                failed.append({"path": path, "error": f"{type(e).__name__}: {e}"[:200]})
-        return {"added": added, "failed": failed}
+            p = Path(path)
+            if p.is_dir():
+                self._import_dir(p, folder, out, budget, depth=0)
+            else:
+                self._add_one(p, folder, out, budget)
+        return out
+
+    def _add_one(self, p: Path, folder: int | None, out: dict, budget: list[int]):
+        if budget[0] <= 0:
+            out["failed"].append({"path": str(p), "error": f"한 번에 {MAX_IMPORT}편까지만 추가해요."})
+            return
+        budget[0] -= 1
+        try:
+            opened = self.open_paper(str(p))
+            out["added"].append(opened["sha"])
+            if folder is not None:
+                self.store.set_folder([opened["sha"]], folder)
+        except Exception as e:  # noqa: BLE001  one bad file does not stop the rest
+            out["failed"].append({"path": str(p), "error": f"{type(e).__name__}: {e}"[:200]})
+
+    def _import_dir(self, d: Path, parent: int | None, out: dict, budget: list[int], depth: int):
+        if depth > 6 or not _has_pdf(d, 6 - depth):
+            return
+        name = (d.name or str(d)).strip()[:80] or "가져온 폴더"
+        fid = self.store.find_folder(name, parent)
+        if fid is None:
+            fid = self.store.create_folder(name, parent)
+            out["folders"] += 1
+        try:
+            entries = sorted(d.iterdir(), key=lambda e: e.name.lower())
+        except OSError as e:
+            out["failed"].append({"path": str(d), "error": f"{type(e).__name__}: {e}"[:200]})
+            return
+        for e in entries:
+            if e.name.startswith(".") or e.is_symlink():
+                continue
+            if e.is_dir():
+                self._import_dir(e, fid, out, budget, depth + 1)
+            elif e.suffix.lower() == ".pdf":
+                self._add_one(e, fid, out, budget)
+
+    # folders ------------------------------------------------------------------
+    def folders(self) -> list[dict]:
+        return self.store.folders()
+
+    def _folder_or_raise(self, fid: int) -> dict:
+        f = self.store.folder(fid)
+        if not f:
+            raise ValueError("그 폴더가 없어요. 라이브러리를 새로 고쳐 주세요.")
+        return f
+
+    @staticmethod
+    def _clean_name(name: str) -> str:
+        name = " ".join((name or "").split())
+        if not name:
+            raise ValueError("폴더 이름을 적어 주세요.")
+        if len(name) > 80:
+            raise ValueError("폴더 이름은 80자까지 쓸 수 있어요.")
+        return name
+
+    def create_folder(self, name: str, parent: int | None = None) -> dict:
+        name = self._clean_name(name)
+        if parent is not None:
+            self._folder_or_raise(parent)
+        if self.store.find_folder(name, parent) is not None:
+            raise ValueError(f"‘{name}’ 폴더가 이미 있어요.")
+        return {"id": self.store.create_folder(name, parent)}
+
+    def update_folder(self, fid: int, name: str | None = None, parent: int | None | str = "keep") -> dict:
+        f = self._folder_or_raise(fid)
+        new_name = self._clean_name(name) if name is not None else f["name"]
+        new_parent = f["parent"] if parent == "keep" else parent
+        if new_parent is not None:
+            # a folder cannot go inside itself or one of its own subfolders
+            at = new_parent
+            while at is not None:
+                if at == fid:
+                    raise ValueError("폴더를 자기 안으로 옮길 수는 없어요.")
+                at = self._folder_or_raise(at)["parent"]
+        other = self.store.find_folder(new_name, new_parent)
+        if other is not None and other != fid:
+            raise ValueError(f"‘{new_name}’ 폴더가 그 자리에 이미 있어요.")
+        self.store.update_folder(fid, new_name, new_parent)
+        return {"ok": True}
+
+    def delete_folder(self, fid: int) -> dict:
+        self._folder_or_raise(fid)
+        self.store.delete_folder(fid)
+        return {"ok": True}
+
+    def move_papers(self, shas: list[str], folder: int | None) -> dict:
+        if folder is not None:
+            self._folder_or_raise(folder)
+        self.store.set_folder(shas, folder)
+        return {"ok": True}
 
     def remove_paper(self, sha: str):
         self.store.delete_paper(sha)

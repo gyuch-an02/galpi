@@ -1603,12 +1603,6 @@ input::placeholder {
 .recent h2 {
   padding-left: 12px;
 }
-.welcome-foot {
-  position: absolute;
-  left: 22px;
-  bottom: 18px;
-  width: 236px;
-}
 .recent h2 {
   margin: 0 0 4px;
   font-size: 13px;
@@ -1663,6 +1657,9 @@ input::placeholder {
 .library.drop {
   box-shadow: inset 0 0 0 2px var(--accent);
 }
+.lib-side + .library {
+  margin-left: 8px;
+}
 .lib-inner {
   width: 880px;
   max-width: calc(100% - 48px);
@@ -1693,10 +1690,382 @@ input::placeholder {
 .lib-head .primary {
   align-self: auto;
 }
+.lib-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.ghost {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-edge);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+}
+.ghost:hover {
+  background: var(--fill2);
+}
+.ghost:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: 2px;
+  font-size: 14px;
+  color: var(--ink2);
+}
+.crumbs span {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.crumbs button {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
+  color: var(--ink2);
+  font-size: 14px;
+}
+.crumbs button:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
 .lib-message {
   margin: 0;
   font-size: 14px;
   color: var(--accent-ink);
+}
+.lib-message.error {
+  color: var(--warn);
+}
+
+/* the folder pane */
+.lib-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding-bottom: 12px;
+}
+.lib-nav-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 4px 4px 10px;
+}
+.lib-folder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  padding-right: 4px;
+  border-radius: 9px;
+}
+.lib-folder.top {
+  padding-left: 8px;
+}
+.lib-folder:hover {
+  background: var(--fill);
+}
+.lib-folder.active {
+  background: var(--active);
+}
+.lib-folder.active .name {
+  font-weight: 600;
+}
+.lib-folder .twist {
+  flex: none;
+  width: 20px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--ink2);
+  border-radius: 6px;
+}
+.lib-folder button.twist:hover {
+  background: var(--fill2);
+}
+.lib-folder .twist svg {
+  transition: transform 120ms ease;
+}
+.lib-folder .twist.open svg {
+  transform: rotate(90deg);
+}
+.lib-folder .name {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 6px 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+  letter-spacing: -0.01em;
+}
+.lib-folder.top .name {
+  padding-left: 2px;
+}
+.lib-folder .name svg {
+  flex: none;
+  color: var(--ink2);
+}
+.lib-folder.active .name svg {
+  color: var(--accent);
+}
+.lib-folder .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lib-folder .count {
+  flex: none;
+  font-size: 13px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.lib-folder .more {
+  flex: none;
+  position: relative;
+  display: none;
+}
+.lib-folder:hover .more,
+.lib-folder .more:has([aria-expanded="true"]),
+.lib-folder .more:focus-within {
+  display: block;
+}
+.lib-folder:hover .count,
+.lib-folder:has(.more [aria-expanded="true"]) .count {
+  display: none;
+}
+.menu.folder-menu {
+  top: 30px;
+  right: 0;
+}
+.lib-folder.editing {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  color: var(--ink2);
+}
+.lib-folder.editing input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  outline: none;
+  background: var(--card);
+  box-shadow: 0 0 0 1.5px var(--accent);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+.lib-folder .name-err {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0 4px 2px 26px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--warn);
+}
+.lib-nav-empty {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--composer-edge);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink2);
+  font-size: 13.5px;
+  line-height: 20px;
+  text-align: left;
+}
+.lib-nav-empty:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+.folder-confirm {
+  flex-direction: column;
+  align-items: stretch;
+  margin: 2px 0 6px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-edge);
+}
+.folder-confirm p {
+  font-size: 13.5px;
+  line-height: 20px;
+}
+.folder-confirm div {
+  align-self: flex-end;
+}
+
+/* folders inside the folder being shown */
+.lib-subfolders {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+.lib-subfolders button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-edge);
+  color: var(--ink);
+  font-size: 14.5px;
+  font-weight: 550;
+  text-align: left;
+}
+.lib-subfolders button:hover {
+  box-shadow: 0 0 0 1px var(--composer-edge), 0 2px 8px rgba(var(--shadow-rgb), 0.06);
+}
+.lib-subfolders svg {
+  flex: none;
+  color: var(--accent);
+}
+.lib-subfolders .label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.lib-subfolders .count {
+  flex: none;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink2);
+}
+
+/* dropping onto a folder */
+[data-drop].drop-on,
+.lib-subfolders button.drop-on {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 320px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: 0 0 0 1px var(--card-edge), 0 8px 24px rgba(var(--shadow-rgb), 0.16);
+}
+.drag-ghost svg {
+  flex: none;
+  color: var(--accent);
+}
+.moving-items,
+.moving-items * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
+
+/* choosing several papers */
+.lib-tools.selecting {
+  height: 36px;
+}
+.sel-left,
+.sel-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sel-left {
+  padding-left: 2px;
+}
+.sel-count {
+  font-size: 14px;
+  font-weight: 600;
+}
+.check {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink2);
+}
+.check:hover {
+  background: var(--fill);
+  color: var(--ink);
+}
+.check[aria-checked="true"] {
+  color: var(--accent);
+}
+.menu-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--hair);
+}
+.menu-note {
+  margin: 4px 10px 6px;
+  max-width: 240px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--ink2);
+  white-space: normal;
+}
+.menu.picker {
+  min-width: 240px;
+}
+.menu .picker-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.menu .picker-list .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
 }
 .lib-tools {
   display: flex;
@@ -1767,12 +2136,24 @@ input::placeholder {
 .lib-row:hover {
   box-shadow: 0 0 0 1px var(--composer-edge), 0 2px 8px rgba(var(--shadow-rgb), 0.06);
 }
+.lib-row > .check {
+  position: absolute;
+  top: 11px;
+  left: 8px;
+  z-index: 1;
+}
+.lib-row.selected {
+  box-shadow: 0 0 0 1.5px var(--accent), 0 1px 2px rgba(var(--shadow-rgb), 0.04);
+}
+.lib-row.lifted {
+  opacity: 0.5;
+}
 .lib-open {
   display: flex;
   flex-direction: column;
   gap: 6px;
   width: 100%;
-  padding: 14px 56px 14px 18px;
+  padding: 14px 56px 14px 44px;
   border: 0;
   border-radius: 14px;
   background: transparent;
@@ -1841,6 +2222,11 @@ input::placeholder {
 .menu.lib-menu {
   top: 36px;
   right: 0;
+}
+.sel-actions .menu.lib-menu {
+  top: 40px;
+  right: auto;
+  left: 0;
 }
 .lib-confirm {
   display: flex;

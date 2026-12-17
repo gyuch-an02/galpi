@@ -1,5 +1,5 @@
 // Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, LibraryPaper, OpenedPaper, RecentPaper, Scope } from "./types";
+import type { Analysis, AuthStatus, LibraryPaper, Folder, OpenedPaper, RecentPaper, Scope } from "./types";
 
 export interface EngineInfo {
   port: number;
@@ -75,7 +75,13 @@ export const api = {
   login: () => call<{ started: boolean }>("POST", "/auth/login"),
   recent: () => call<{ papers: RecentPaper[] }>("GET", "/papers/recent"),
   library: () => call<{ papers: LibraryPaper[] }>("GET", "/library"),
-  addPapers: (paths: string[]) => call<{ added: string[]; failed: { path: string; error: string }[] }>("POST", "/library/add", { paths }),
+  addPapers: (paths: string[], folder: number | null = null) =>
+    call<{ added: string[]; failed: { path: string; error: string }[]; folders: number }>("POST", "/library/add", { paths, folder }),
+  movePapers: (shas: string[], folder: number | null) => call("POST", "/library/move", { shas, folder }),
+  folders: () => call<{ folders: Folder[] }>("GET", "/folders"),
+  createFolder: (name: string, parent: number | null) => call<{ id: number }>("POST", "/folders", { name, parent }),
+  updateFolder: (id: number, patch: { name?: string; parent?: number | null }) => call("PATCH", `/folders/${id}`, patch),
+  deleteFolder: (id: number) => call("DELETE", `/folders/${id}`),
   removePaper: (sha: string) => call("DELETE", `/library/${sha}`),
   relocate: (sha: string, path: string) => call("PUT", `/library/${sha}/path`, { path }),
   open: (path: string) => call<OpenedPaper>("POST", "/papers/open", { path }),

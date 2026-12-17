@@ -51,7 +51,7 @@ def make_app(service, token: str | None = None) -> web.Application:
             cors = {
                 "Access-Control-Allow-Origin": origin,
                 "Access-Control-Allow-Headers": "Content-Type, X-Galpi-Token",
-                "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+                "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
                 "Vary": "Origin",
             }
         if request.method == "OPTIONS":
@@ -106,8 +106,36 @@ def make_app(service, token: str | None = None) -> web.Application:
 
     async def library_add(request):
         body = await request.json()
-        res = await asyncio.get_running_loop().run_in_executor(None, service.add_papers, list(body.get("paths", [])))
+        folder = body.get("folder")
+        res = await asyncio.get_running_loop().run_in_executor(
+            None, service.add_papers, list(body.get("paths", [])), int(folder) if folder is not None else None
+        )
         return web.json_response(res)
+
+    async def library_move(request):
+        body = await request.json()
+        folder = body.get("folder")
+        return web.json_response(service.move_papers(list(body.get("shas", [])), int(folder) if folder is not None else None))
+
+    async def folders(_):
+        return web.json_response({"folders": service.folders()})
+
+    async def folder_create(request):
+        body = await request.json()
+        parent = body.get("parent")
+        return web.json_response(service.create_folder(body.get("name", ""), int(parent) if parent is not None else None))
+
+    async def folder_update(request):
+        body = await request.json()
+        kw = {}
+        if "name" in body:
+            kw["name"] = body["name"]
+        if "parent" in body:
+            kw["parent"] = int(body["parent"]) if body["parent"] is not None else None
+        return web.json_response(service.update_folder(int(request.match_info["id"]), **kw))
+
+    async def folder_delete(request):
+        return web.json_response(service.delete_folder(int(request.match_info["id"])))
 
     async def library_remove(request):
         service.remove_paper(request.match_info["sha"])
@@ -175,6 +203,11 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_get("/papers/recent", recent)
     r.add_get("/library", library)
     r.add_post("/library/add", library_add)
+    r.add_post("/library/move", library_move)
+    r.add_get("/folders", folders)
+    r.add_post("/folders", folder_create)
+    r.add_patch("/folders/{id}", folder_update)
+    r.add_delete("/folders/{id}", folder_delete)
     r.add_delete("/library/{sha}", library_remove)
     r.add_put("/library/{sha}/path", library_relocate)
     r.add_get("/papers/{sha}/file", paper_file)

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, connect, isTauri } from "./engine";
-import type { AuthStatus, LibraryPaper, OpenedPaper } from "./types";
+import type { AuthStatus, Folder, LibraryPaper, OpenedPaper } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { SideFooter, type ThemePref } from "./components/Sidebar";
 import { PaperView } from "./PaperView";
-import { Library } from "./components/Library";
+import { Library, type LibMessage, type LibView } from "./components/Library";
 import { checkForUpdate, type UpdateInfo } from "./lib/updater";
 import { Icon } from "./ui";
 
@@ -31,6 +31,18 @@ function useTheme(): [ThemePref, (t: ThemePref) => void] {
   ];
 }
 
+async function pickFolders(): Promise<string[]> {
+  if (isTauri()) {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const r = await open({ multiple: true, directory: true });
+    return r === null ? [] : Array.isArray(r) ? r : [r];
+  }
+  const p = window.prompt("폴더 경로");
+  return p ? [p.trim()] : [];
+}
+
+const errText = (e: unknown) => (e as Error).message;
+
 async function pickPdfs(multiple: boolean): Promise<string[]> {
   if (isTauri()) {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -50,7 +62,21 @@ export default function App() {
   const [tabs, setTabs] = useState<OpenedPaper[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryPaper[] | null>(null);
-  const [libMessage, setLibMessage] = useState<string | null>(null);
+  const [folders, setFolders] = useState<Folder[]>([]);
+  const [libView, setLibViewState] = useState<LibView>(() => {
+    const v = localStorage.getItem("galpi:libview");
+    return v === "none" ? "none" : v && /^\d+$/.test(v) ? Number(v) : "all";
+  });
+  const [libMessage, setLibMessageRaw] = useState<LibMessage>(null);
+  const setLibMessage = useCallback((text: string | null, error = false) => setLibMessageRaw(text ? { text, error } : null), []);
+  const setLibView = useCallback(
+    (v: LibView) => {
+      setLibViewState(v);
+      setLibMessage(null);
+      localStorage.setItem("galpi:libview", String(v));
+    },
+    [setLibMessage],
+  );
   const [busy, setBusy] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [version, setVersion] = useState("dev");
@@ -66,11 +92,16 @@ export default function App() {
     }
   }, []);
 
-  const refreshLibrary = useCallback(() => {
-    api
-      .library()
-      .then((r) => setLibrary(r.papers))
-      .catch(() => {});
+  const refreshLibrary = useCallback(async () => {
+    try {
+      const [l, f] = await Promise.all([api.library(), api.folders()]);
+      setLibrary(l.papers);
+      setFolders(f.folders);
+      // a folder that is gone (deleted elsewhere) falls back to every paper
+      setLibViewState((v) => (typeof v === "number" && !f.folders.some((x) => x.id === v) ? "all" : v));
+    } catch {
+      /* the engine is restarting; the next refresh fills it in */
+    }
   }, []);
 
   const openPath = useCallback(async (path: string) => {
@@ -82,38 +113,47 @@ export default function App() {
       setActive(p.sha);
       return p;
     } catch (e) {
-      setLibMessage((e as Error).message);
+      setLibMessage(errText(e), true);
       setActive(null);
       return null;
     } finally {
       setBusy(null);
     }
-  }, []);
+  }, [setLibMessage]);
 
-  /** Add PDFs to the library without opening them; open the paper right away when there is only one. */
+  /**
+   * Add dropped or chosen paths. On the library they go into the folder being shown; a disk folder
+   * becomes a Galpi folder. On a paper, a single PDF opens in a new tab.
+   */
   const addPaths = useCallback(
-    async (paths: string[], openSingle: boolean) => {
+    async (paths: string[], openSingle: boolean, folder: number | null) => {
       const pdfs = paths.filter((p) => p.toLowerCase().endsWith(".pdf"));
-      if (!pdfs.length) return;
-      if (pdfs.length === 1 && openSingle) {
-        await openPath(pdfs[0]);
-        refreshLibrary();
-        return;
+      if (openSingle) {
+        if (pdfs.length === 1) {
+          await openPath(pdfs[0]);
+          refreshLibrary();
+          return;
+        }
+        paths = pdfs;
+        folder = null;
       }
-      setBusy(`${pdfs.length}편 추가하는 중이에요`);
+      if (!paths.length) return;
+      setBusy(pdfs.length === paths.length ? `${pdfs.length}편 추가하는 중이에요` : "폴더를 가져오는 중이에요");
       setLibMessage(null);
       try {
-        const r = await api.addPapers(pdfs);
-        const fail = r.failed.length ? ` ${r.failed.length}편은 열 수 없었어요: ${r.failed.map((f) => f.path.split(/[\\/]/).pop()).join(", ")}` : "";
-        setLibMessage(`${r.added.length}편을 라이브러리에 추가했어요.${fail}`);
+        const r = await api.addPapers(paths, folder);
+        const made = r.folders ? `폴더 ${r.folders}개를 만들고 ` : "";
+        const fail = r.failed.length ? ` ${r.failed.length}편은 열 수 없었어요: ${r.failed.slice(0, 5).map((f) => f.path.split(/[\\/]/).pop()).join(", ")}${r.failed.length > 5 ? " 외" : ""}` : "";
+        if (!r.added.length && !r.failed.length) setLibMessage("가져올 PDF가 없었어요. PDF가 든 폴더인지 확인해 주세요.", true);
+        else setLibMessage(`${made}${r.added.length}편을 라이브러리에 추가했어요.${fail}`, r.added.length === 0);
       } catch (e) {
-        setLibMessage((e as Error).message);
+        setLibMessage(errText(e), true);
       } finally {
         setBusy(null);
         refreshLibrary();
       }
     },
-    [openPath, refreshLibrary],
+    [openPath, refreshLibrary, setLibMessage],
   );
 
   // start: engine, account, the papers that were open last time
@@ -186,8 +226,9 @@ export default function App() {
         else if (e.payload.type === "leave") setDragging(false);
         else if (e.payload.type === "drop") {
           setDragging(false);
-          // on the library, dropped PDFs are added; on a paper, one dropped PDF opens in a new tab
-          addPaths(e.payload.paths, activeRef.current !== null);
+          // on the library, dropped PDFs and folders are added; on a paper, one dropped PDF opens in a new tab
+          const v = libViewRef.current;
+          addPaths(e.payload.paths, activeRef.current !== null, typeof v === "number" ? v : null);
         }
       });
     })();
@@ -195,6 +236,8 @@ export default function App() {
   }, [addPaths]);
   const activeRef = useRef(active);
   activeRef.current = active;
+  const libViewRef = useRef(libView);
+  libViewRef.current = libView;
 
   const login = async () => {
     try {
@@ -205,19 +248,84 @@ export default function App() {
     }
   };
 
+  const viewFolder = typeof libView === "number" ? libView : null;
+
   const addDialog = async () => {
     const paths = await pickPdfs(true);
-    if (paths.length) addPaths(paths, active !== null);
+    if (paths.length) addPaths(paths, active !== null, active === null ? viewFolder : null);
   };
 
-  const removePaper = async (p: LibraryPaper) => {
-    if (tabs.some((t) => t.sha === p.sha)) closeTab(p.sha);
+  const importFolderDialog = async () => {
+    const paths = await pickFolders();
+    if (paths.length) addPaths(paths, false, viewFolder);
+  };
+
+  const removePapers = async (ps: LibraryPaper[]) => {
+    let done = 0;
+    for (const p of ps) {
+      if (tabs.some((t) => t.sha === p.sha)) closeTab(p.sha);
+      try {
+        await api.removePaper(p.sha);
+        localStorage.removeItem(`galpi:marks:${p.sha}`);
+        done++;
+      } catch (e) {
+        setLibMessage(errText(e), true);
+      }
+    }
+    if (done) setLibMessage(ps.length === 1 ? `‘${ps[0].title || "제목 없는 논문"}’을 라이브러리에서 뺐어요.` : `${done}편을 라이브러리에서 뺐어요.`);
+    refreshLibrary();
+  };
+
+  const folderName = (id: number | null) => (id === null ? null : folders.find((f) => f.id === id)?.name ?? null);
+
+  const movePapers = async (shas: string[], folder: number | null) => {
     try {
-      await api.removePaper(p.sha);
-      localStorage.removeItem(`galpi:marks:${p.sha}`);
-      setLibMessage(`‘${p.title || "제목 없는 논문"}’을 라이브러리에서 뺐어요.`);
+      await api.movePapers(shas, folder);
+      const where = folderName(folder);
+      setLibMessage(`${shas.length === 1 ? "논문을" : `${shas.length}편을`} ${where ? `‘${where}’ 폴더로 옮겼어요.` : "폴더 밖으로 꺼냈어요."}`);
     } catch (e) {
-      setLibMessage((e as Error).message);
+      setLibMessage(errText(e), true);
+    }
+    refreshLibrary();
+  };
+
+  const createFolder = async (name: string, parent: number | null) => {
+    try {
+      await api.createFolder(name, parent);
+      await refreshLibrary();
+      return null;
+    } catch (e) {
+      return errText(e);
+    }
+  };
+
+  const updateFolder = async (id: number, patch: { name?: string; parent?: number | null }) => {
+    try {
+      await api.updateFolder(id, patch);
+      if ("parent" in patch) {
+        const where = folderName(patch.parent ?? null);
+        setLibMessage(`‘${folderName(id)}’ 폴더를 ${where ? `‘${where}’ 안으로` : "맨 위로"} 옮겼어요.`);
+      }
+      await refreshLibrary();
+      return null;
+    } catch (e) {
+      if ("parent" in patch) setLibMessage(errText(e), true);
+      return errText(e);
+    }
+  };
+
+  const deleteFolder = async (f: Folder) => {
+    try {
+      await api.deleteFolder(f.id);
+      // showing the deleted folder, or one inside it: go to where its contents went
+      if (typeof libView === "number") {
+        let at: number | null = libView;
+        while (at !== null && at !== f.id) at = folders.find((x) => x.id === at)?.parent ?? null;
+        if (at === f.id) setLibView(f.parent ?? "all");
+      }
+      setLibMessage(`‘${f.name}’ 폴더를 지웠어요. 안에 있던 논문은 그대로 있어요.`);
+    } catch (e) {
+      setLibMessage(errText(e), true);
     }
     refreshLibrary();
   };
@@ -229,7 +337,7 @@ export default function App() {
       await api.relocate(p.sha, path);
       setLibMessage("파일 위치를 고쳤어요.");
     } catch (e) {
-      setLibMessage((e as Error).message);
+      setLibMessage(errText(e), true);
     }
     refreshLibrary();
   };
@@ -237,7 +345,7 @@ export default function App() {
   const reveal = async (p: LibraryPaper) => {
     if (!isTauri()) return;
     const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
-    await revealItemInDir(p.path).catch((e) => setLibMessage(String(e)));
+    await revealItemInDir(p.path).catch((e) => setLibMessage(String(e), true));
   };
 
   const closeTab = (sha: string) => {
@@ -336,22 +444,30 @@ export default function App() {
       {current ? (
         <PaperView key={current.sha + ":" + (current.reading ?? "")} opened={current} loggedIn={loggedIn} onAuthProblem={refreshAuth} footer={footer} />
       ) : (
-        <div className="body no-side">
+        <div className="body">
           <Library
             papers={library}
+            folders={folders}
+            view={libView}
+            onView={setLibView}
             openShas={tabs.map((t) => t.sha)}
             busy={busy}
             message={libMessage}
             notices={notices}
+            footer={connected ? footer : null}
             canAdd={connected}
             dragging={dragging}
             onAdd={addDialog}
+            onImportFolder={importFolderDialog}
             onOpen={(p) => openPath(p.path).then(() => refreshLibrary())}
-            onRemove={removePaper}
+            onRemove={removePapers}
             onRelocate={relocate}
             onReveal={reveal}
+            onMovePapers={movePapers}
+            onCreateFolder={createFolder}
+            onUpdateFolder={updateFolder}
+            onDeleteFolder={deleteFolder}
           />
-          {connected && <div className="welcome-foot side-foot">{footer}</div>}
         </div>
       )}
     </div>
