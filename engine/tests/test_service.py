@@ -343,3 +343,106 @@ def test_reading_goal_streak_levels_and_recall(service, monkeypatch):
     quiz = asyncio.run(service.quiz(sha, secs[0]["id"]))
     assert len(quiz["options"]) == 4 and 0 <= quiz["answer"] < 4
     assert P.summary()["week"]["quizzes"] == 1
+
+
+def test_signin_reads_the_page_address_and_finishes(tmp_path):
+    """The sign-in runs without a console; Galpi only reads the address Claude Code prints."""
+    import sys
+    import time
+
+    from galpi_engine.brain import SignIn
+
+    cli = tmp_path / "claude"
+    cli.write_text(
+        "#!" + sys.executable + "\n"
+        "import sys, time\n"
+        "print('Opening browser to sign in…', flush=True)\n"
+        "print(\"If the browser didn't open, visit:\", flush=True)\n"
+        "print('https://claude.ai/oauth/authorize?code=true&client_id=x', flush=True)\n"
+        "print('Paste code here if prompted > ', end='', flush=True)\n"
+        "time.sleep(1.2)\n"
+    )
+    cli.chmod(0o755)
+    s = SignIn()
+    assert s.state() == {"state": "idle"}
+    s.start(str(cli))
+    for _ in range(40):
+        if s.state().get("url"):
+            break
+        time.sleep(0.05)
+    st = s.state()
+    assert st["state"] == "waiting" and st["url"].startswith("https://claude.ai/oauth/authorize")
+    time.sleep(1.5)
+    assert s.state()["state"] == "done"
+    s.start(str(cli))
+    s.cancel()
+    assert s.state() == {"state": "idle"}
+
+
+def test_whole_paper_translation(service):
+    """The whole paper is translated in the background and read back from the cache."""
+    svc = service
+    sha = svc.open_paper(str(FIX))["sha"]
+
+    async def go():
+        first = svc.translate_all(sha)
+        assert first["state"] == "running" and first["total"] > 0
+        for _ in range(100):
+            st = svc.translations(sha)
+            if st["state"] != "running":
+                break
+            await asyncio.sleep(0.05)
+        return svc.translations(sha)
+
+    st = asyncio.run(go())
+    assert st["state"] == "done"
+    assert st["done"] == st["total"] and len(st["items"]) == st["total"]
+
+
+def test_figures_in_the_open_paper(service):
+    """Figures are found with their boxes, and explained with the sentences that cite them."""
+    from galpi_engine.pdfmap import PaperMap, Sentence
+    from galpi_engine.service import _figure_mentions
+
+    sha = service.open_paper(str(FIX))["sha"]
+    figs = asyncio.run(service.paper_figures(sha))["figures"]
+    assert isinstance(figs, list)
+    for f in figs:
+        assert f["page"] >= 0 and len(f["rect"]) == 4 and f["caption"]
+    pm = PaperMap("x", "t", [[600, 800]], [
+        Sentence("s0001", 0, "As shown in Fig. 2b, the score rises.", "body", None),
+        Sentence("s0002", 0, "See Supplementary Fig. 2 for details.", "body", None),
+        Sentence("s0003", 0, "Figure 12 shows something else.", "body", None),
+        Sentence("s0004", 0, "(Figs. 2 and 3)", "body", None),
+    ], [])
+    assert [x.id for x in _figure_mentions(pm, "2")] == ["s0001", "s0004"]
+    if figs:
+        out = asyncio.run(service.explain_figure(sha, figs[0]["n"]))
+        assert out["what"] and out["finding"] and isinstance(out["mentions"], list)
+
+
+def test_section_explanation_is_made_once(service):
+    """A section is explained with sentence IDs from that section, and asked once even when asked twice at once."""
+    opened = service.open_paper(str(FIX))
+    sha = opened["sha"]
+    pm = service._map(sha)
+    sec = next(s for s in pm.sections if sum(1 for x in pm.sentences if x.section == s.id and x.kind == "body") >= 2)
+    calls = []
+    real = service.brain.json
+
+    async def counting(*a, **k):
+        calls.append(1)
+        return await real(*a, **k)
+
+    service.brain.json = counting
+
+    async def go():
+        return await asyncio.gather(service.explain_section(sha, sec.id), service.explain_section(sha, sec.id))
+
+    a, b = asyncio.run(go())
+    assert a == b and a["role"] and a["points"]
+    ids = {x.id for x in pm.sentences if x.section == sec.id}
+    assert all(i in ids for p in a["points"] for i in p["ids"])
+    assert len(calls) == 1
+    again = asyncio.run(service.explain_section(sha, sec.id))
+    assert again == a and len(calls) == 1

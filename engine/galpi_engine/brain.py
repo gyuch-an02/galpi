@@ -17,6 +17,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -82,10 +84,83 @@ def _no_window() -> dict:
     return {}
 
 
+class SignIn:
+    """Anthropic's sign-in, run by Claude Code without a console window.
+
+    Claude Code opens the browser on Anthropic's sign-in page and finishes by itself when the page
+    hands back to it. Galpi only reads the page address that Claude Code prints, so the user can
+    open it again if no browser came up. Nothing typed for the sign-in passes through Galpi: when
+    Anthropic's page asks to paste a code, that happens in Claude Code's own window (``console``).
+    """
+
+    URL = re.compile(r"https://\S+")
+    TIMEOUT = 15 * 60
+
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+        self.url: str | None = None
+        self.started = 0.0
+        self.failed: str | None = None
+
+    def start(self, cli: str, console: bool = False) -> dict:
+        self.cancel()
+        self.url = None
+        self.failed = None
+        self.started = time.time()
+        if console:
+            flags = {"creationflags": 0x00000010} if os.name == "nt" else {}  # CREATE_NEW_CONSOLE
+            self.proc = subprocess.Popen([cli, "auth", "login", "--claudeai"], **flags)
+            return self.state()
+        self.proc = subprocess.Popen(
+            [cli, "auth", "login", "--claudeai"],
+            # stdin stays an open pipe that Galpi never writes to
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **_no_window(),
+        )
+        threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
+        return self.state()
+
+    def _read(self, proc: subprocess.Popen) -> None:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            m = self.URL.search(line)
+            if m and "oauth" in m.group(0) and proc is self.proc:
+                self.url = m.group(0).rstrip(").,")
+
+    def state(self) -> dict:
+        p = self.proc
+        if not p:
+            return {"state": "idle"}
+        code = p.poll()
+        if code is None:
+            if time.time() - self.started > self.TIMEOUT:
+                self.cancel()
+                self.failed = "로그인을 15분 동안 마치지 않아 멈췄어요."
+                return {"state": "failed", "error": self.failed}
+            return {"state": "waiting", "url": self.url}
+        if code == 0:
+            return {"state": "done"}
+        return {"state": "failed", "error": self.failed or "로그인을 마치지 못했어요. 다시 시도해 주세요."}
+
+    def cancel(self) -> None:
+        p, self.proc = self.proc, None
+        if p and p.poll() is None:
+            try:
+                p.kill()
+            except OSError:
+                pass
+
+
 class ClaudeBrain:
     def __init__(self, workdir: Path):
         self.workdir = workdir
         self.workdir.mkdir(parents=True, exist_ok=True)
+        self.signin = SignIn()
 
     # account ----------------------------------------------------------------
     def status(self) -> dict:
@@ -97,23 +172,38 @@ class ClaudeBrain:
             data = json.loads(out.stdout or "{}")
         except Exception as e:  # noqa: BLE001
             return {"cli": cli, "loggedIn": False, "reason": f"status failed: {e}"}
+        logged = bool(data.get("loggedIn"))
+        account = {k: data[k] for k in ("email", "emailAddress", "accountEmail", "orgName", "organizationName", "subscriptionType") if data.get(k)}
         return {
             "cli": cli,
-            "loggedIn": bool(data.get("loggedIn")),
+            "loggedIn": logged,
             "authMethod": data.get("authMethod"),
-            "reason": None if data.get("loggedIn") else "logged_out",
+            "account": account,
+            "reason": None if logged else "logged_out",
+            "signin": self.signin.state(),
         }
 
-    def login(self) -> dict:
-        """Open Anthropic's own sign-in in a visible window; the user finishes it there."""
+    def login(self, console: bool = False) -> dict:
+        """Start Anthropic's own sign-in; the user finishes it in the browser (or in Claude Code's window)."""
         cli = find_cli()
         if not cli:
             raise BrainError("Claude Code가 설치되어 있지 않아요.", "missing_cli")
-        if os.name == "nt":
-            subprocess.Popen([cli, "auth", "login", "--claudeai"], creationflags=0x00000010)  # CREATE_NEW_CONSOLE
-        else:
-            subprocess.Popen([cli, "auth", "login", "--claudeai"])
-        return {"started": True}
+        return self.signin.start(cli, console=console)
+
+    def cancel_login(self) -> dict:
+        self.signin.cancel()
+        return {"state": "idle"}
+
+    def logout(self) -> dict:
+        """Sign out of Claude Code on this PC (Galpi has nothing of its own to forget)."""
+        cli = find_cli()
+        if not cli:
+            raise BrainError("Claude Code가 설치되어 있지 않아요.", "missing_cli")
+        self.signin.cancel()
+        out = subprocess.run([cli, "auth", "logout"], capture_output=True, text=True, timeout=30, **_no_window())
+        if out.returncode != 0:
+            raise BrainError("로그아웃하지 못했어요. 잠시 뒤 다시 시도해 주세요.")
+        return {"loggedOut": True}
 
     # calls --------------------------------------------------------------------
     def _options(self, system: str, model: str, schema: dict | None = None, stream: bool = False, cli: str | None = None):
@@ -147,13 +237,13 @@ class ClaudeBrain:
             kw["output_format"] = {"type": "json_schema", "schema": schema}
         return ClaudeAgentOptions(**kw)
 
-    async def json(self, system: str, prompt: str, schema: dict, model: str = DEFAULT_MODEL) -> dict:
+    async def json(self, system: str, prompt: str, schema: dict, model: str = DEFAULT_MODEL, images: list[tuple[bytes, str]] | None = None) -> dict:
         from claude_agent_sdk import ResultMessage, query
 
         result = None
         error = None
         try:
-            async for msg in query(prompt=prompt, options=self._options(system, model, schema)):
+            async for msg in query(prompt=_with_images(prompt, images) if images else prompt, options=self._options(system, model, schema)):
                 if isinstance(msg, ResultMessage):
                     if msg.is_error:
                         error = _error_from(msg)
@@ -201,6 +291,17 @@ class ClaudeBrain:
             raise _error_from_exc(e) from e
         if error:
             raise error
+
+
+async def _with_images(text: str, images: list[tuple[bytes, str]]):
+    """One user turn holding pictures and then the text, for the SDK's streaming input."""
+    import base64
+
+    content: list[dict] = [
+        {"type": "image", "source": {"type": "base64", "media_type": mt, "data": base64.b64encode(data).decode()}} for data, mt in images
+    ]
+    content.append({"type": "text", "text": text})
+    yield {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None, "session_id": "default"}
 
 
 def _error_from(msg) -> BrainError:
@@ -257,14 +358,52 @@ class FakeBrain:
     def __init__(self, workdir: Path):
         self.workdir = workdir
 
+    logged_in = os.environ.get("GALPI_FAKE_LOGGED_OUT") != "1"
+    _signin_at = 0.0
+
     def status(self) -> dict:
-        return {"cli": "fake", "loggedIn": True, "authMethod": "fake", "reason": None}
+        if not self.logged_in and self._signin_at and time.time() - self._signin_at > 3:
+            FakeBrain.logged_in = True
+            FakeBrain._signin_at = 0.0
+        if self.logged_in:
+            return {"cli": "fake", "loggedIn": True, "authMethod": "claude.ai", "account": {"email": "you@example.com"}, "reason": None, "signin": {"state": "idle"}}
+        waiting = {"state": "waiting", "url": "https://claude.ai/oauth/authorize?example"} if self._signin_at else {"state": "idle"}
+        return {"cli": "fake", "loggedIn": False, "authMethod": "none", "account": {}, "reason": "logged_out", "signin": waiting}
 
-    def login(self) -> dict:
-        return {"started": True}
+    def login(self, console: bool = False) -> dict:
+        FakeBrain._signin_at = time.time()
+        return {"state": "waiting", "url": None}
 
-    async def json(self, system: str, prompt: str, schema: dict, model: str = DEFAULT_MODEL) -> dict:
+    def cancel_login(self) -> dict:
+        FakeBrain._signin_at = 0.0
+        return {"state": "idle"}
+
+    def logout(self) -> dict:
+        FakeBrain.logged_in = False
+        return {"loggedOut": True}
+
+    async def json(self, system: str, prompt: str, schema: dict, model: str = DEFAULT_MODEL, images: list[tuple[bytes, str]] | None = None) -> dict:
         await asyncio.sleep(0.3)
+        if '"watch"' in json.dumps(schema):
+            await asyncio.sleep(0.6)
+            sids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
+            return {
+                "role": "예시 모드예요. Claude에 연결하면 이 절이 논문의 논증에서 맡은 일이 여기에 나와요.",
+                "points": [
+                    {"text": "예시 요점: 이 절에서 가져갈 첫 번째 내용이에요.", "ids": sids[:1]},
+                    {"text": "예시 요점: 두 번째 내용이 여기에 나와요.", "ids": sids[2:3]},
+                    {"text": "예시 요점: 세 번째 내용이에요.", "ids": sids[-1:]},
+                ],
+                "watch": "예시: 읽으면서 눈여겨볼 곳이 여기에 나와요.",
+            }
+        if '"finding"' in json.dumps(schema):
+            await asyncio.sleep(0.9)
+            return {
+                "what": f"예시 모드예요. Claude에 연결하면 이 그림이 무엇을 비교하는지 여기에 나와요. (그림 {len(images or [])}장을 받았어요.)",
+                "read": "예시 설명: 축과 색, 기호가 무엇을 뜻하는지 여기에 나와요.",
+                "finding": "예시 설명: 이 그림이 뒷받침하는 핵심 결과가 여기에 나와요.",
+                "caveat": "예시 설명: 읽을 때 조심할 점이 여기에 나와요.",
+            }
         ids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
         heads = re.findall(r"^\- (s\d{4}) ", prompt, re.M)
         if '"options"' in json.dumps(schema):

@@ -93,10 +93,19 @@ def make_app(service, token: str | None = None) -> web.Application:
         return web.json_response({"log": log_tail()})
 
     async def auth_status(_):
-        return web.json_response({**service.brain.status(), "models": MODELS})
+        st = await asyncio.get_running_loop().run_in_executor(None, service.brain.status)
+        return web.json_response({**st, "models": MODELS})
 
-    async def auth_login(_):
-        return web.json_response(service.brain.login())
+    async def auth_login(request):
+        body = await request.json() if request.can_read_body else {}
+        return web.json_response(service.brain.login(console=bool(body.get("console"))))
+
+    async def auth_cancel(_):
+        return web.json_response(service.brain.cancel_login())
+
+    async def auth_logout(_):
+        r = await asyncio.get_running_loop().run_in_executor(None, service.brain.logout)
+        return web.json_response(r)
 
     async def open_paper(request):
         body = await request.json()
@@ -284,6 +293,21 @@ def make_app(service, token: str | None = None) -> web.Application:
         body = await request.json()
         return web.json_response(await service.define(request.match_info["sha"], body["term"], body["id"]))
 
+    async def explain_section(request):
+        return web.json_response(await service.explain_section(request.match_info["sha"], request.match_info["sid"]))
+
+    async def paper_figures(request):
+        return web.json_response(await service.paper_figures(request.match_info["sha"]))
+
+    async def explain_figure(request):
+        return web.json_response(await service.explain_figure(request.match_info["sha"], request.match_info["n"]))
+
+    async def translations(request):
+        return web.json_response(service.translations(request.match_info["sha"]))
+
+    async def translate_all(request):
+        return web.json_response(service.translate_all(request.match_info["sha"]))
+
     async def translate(request):
         body = await request.json()
         return web.json_response(await service.translate(request.match_info["sha"], body["ids"]))
@@ -292,6 +316,8 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_get("/debug/log", debug_log)
     r.add_get("/auth/status", auth_status)
     r.add_post("/auth/login", auth_login)
+    r.add_post("/auth/login/cancel", auth_cancel)
+    r.add_post("/auth/logout", auth_logout)
     r.add_post("/papers/open", open_paper)
     r.add_get("/papers/recent", recent)
     r.add_get("/library", library)
@@ -332,5 +358,10 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_post("/papers/{sha}/explain", explain)
     r.add_post("/papers/{sha}/define", define)
     r.add_post("/papers/{sha}/translate", translate)
+    r.add_get("/papers/{sha}/translate-all", translations)
+    r.add_get("/papers/{sha}/figures", paper_figures)
+    r.add_post("/papers/{sha}/sections/{sid}/explain", explain_section)
+    r.add_post("/papers/{sha}/figures/{n}/explain", explain_figure)
+    r.add_post("/papers/{sha}/translate-all", translate_all)
     r.add_route("OPTIONS", "/{tail:.*}", health)
     return app

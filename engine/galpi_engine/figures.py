@@ -152,6 +152,86 @@ def _graphics(page: pymupdf.Page) -> list[pymupdf.Rect]:
     return out
 
 
+def _figure_boxes(page: pymupdf.Page, seen: set[str]):
+    """Each 'Figure N' caption on the page with the picture above it: (number, clip, caption)."""
+    regions = None
+    texts: list = []
+    for b in page.get_text("dict")["blocks"]:
+        lines = b.get("lines", [])
+        if not lines:
+            continue
+        first = "".join(s["text"] for s in lines[0]["spans"]).strip()
+        m = CAPTION.match(first)
+        if not m or m.group(1) in seen:
+            continue
+        if regions is None:
+            regions = _graphics(page)
+            texts = [pymupdf.Rect(x["bbox"]) for x in page.get_text("dict")["blocks"] if x.get("lines")]
+        cap = pymupdf.Rect(b["bbox"])
+        # pictures sitting above the caption, overlapping it sideways
+        above = [r for r in regions if r.y1 <= cap.y0 + 4 and cap.y0 - r.y1 < 80 and r.x1 > cap.x0 - 20 and r.x0 < cap.x1 + 20]
+        if above:
+            clip = pymupdf.Rect(above[0])
+            for r in above[1:]:
+                clip |= r
+            # grow to the other panels of the same figure: stacked close above it, or level with it
+            grown = True
+            while grown:
+                grown = False
+                for r in regions:
+                    if r in clip or r.y1 > cap.y0 + 4:
+                        continue
+                    level = r.y0 < clip.y1 and r.y1 > clip.y0
+                    stacked = clip.y0 - r.y1 < 40 and r.y1 <= clip.y0 + 4 and r.x1 > clip.x0 and r.x0 < clip.x1
+                    if level or stacked or r.intersects(clip + (-12, -12, 12, 12)):
+                        clip |= r
+                        grown = True
+            # short label lines just above the picture (panel titles, column headers) belong to it
+            for t in sorted(texts, key=lambda t: -t.y1):
+                if t.y1 <= clip.y0 + 2 and clip.y0 - t.y1 < 12 and t.height < 30 and t.x1 > clip.x0 and t.x0 < clip.x1 and t.width <= clip.width * 1.05:
+                    clip |= t
+        else:
+            # no drawing found: take the empty-of-body-text band between the text above and the caption
+            prev = [t for t in texts if t.y1 <= cap.y0 - 2 and t.x1 > cap.x0 and t.x0 < cap.x1 and t.height > 18 and t.width > cap.width * 0.6]
+            top = max((t.y1 for t in prev), default=page.rect.height * 0.06)
+            clip = pymupdf.Rect(cap.x0, top + 2, cap.x1, cap.y0 - 2)
+            if clip.height < 80:
+                continue
+        clip = (clip + (-4, -4, 4, 4)) & page.rect
+        if clip.width < 60 or clip.height < 40:
+            continue
+        seen.add(m.group(1))
+        caption = _clean(" ".join("".join(s["text"] for s in ln["spans"]) for ln in lines))
+        yield m.group(1), clip, caption
+
+
+def locate(pdf_path: str, limit: int = 80) -> list[dict]:
+    """Where each figure sits in the PDF: its number, page, box (PDF points) and caption."""
+    out: list[dict] = []
+    seen: set[str] = set()
+    doc = pymupdf.open(pdf_path)
+    try:
+        for page in doc:
+            for n, clip, caption in _figure_boxes(page, seen):
+                out.append({"n": n, "page": page.number, "rect": [round(clip.x0, 1), round(clip.y0, 1), round(clip.x1, 1), round(clip.y1, 1)], "caption": caption})
+                if len(out) >= limit:
+                    return out
+    finally:
+        doc.close()
+    return out
+
+
+def render(pdf_path: str, page: int, rect: list[float], longest: int = 1568) -> bytes:
+    """One figure as a PNG, sized for Claude to read its labels."""
+    doc = pymupdf.open(pdf_path)
+    try:
+        clip = pymupdf.Rect(rect)
+        zoom = min(3.0, longest / max(clip.width, clip.height, 1))
+        return doc[page].get_pixmap(clip=clip, matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("png")
+    finally:
+        doc.close()
+
+
 def _cut_figures(pdf_path: str, dest: Path) -> list[dict]:
     """Render the picture above each 'Figure N' caption."""
     out: list[dict] = []
@@ -161,58 +241,12 @@ def _cut_figures(pdf_path: str, dest: Path) -> list[dict]:
         for page in doc:
             if len(out) >= MAX_FIGURES:
                 break
-            regions = None
-            for b in page.get_text("dict")["blocks"]:
-                lines = b.get("lines", [])
-                if not lines:
-                    continue
-                first = "".join(s["text"] for s in lines[0]["spans"]).strip()
-                m = CAPTION.match(first)
-                if not m or m.group(1) in seen:
-                    continue
-                if regions is None:
-                    regions = _graphics(page)
-                    texts = [pymupdf.Rect(x["bbox"]) for x in page.get_text("dict")["blocks"] if x.get("lines")]
-                cap = pymupdf.Rect(b["bbox"])
-                # pictures sitting above the caption, overlapping it sideways
-                above = [r for r in regions if r.y1 <= cap.y0 + 4 and cap.y0 - r.y1 < 80 and r.x1 > cap.x0 - 20 and r.x0 < cap.x1 + 20]
-                if above:
-                    clip = pymupdf.Rect(above[0])
-                    for r in above[1:]:
-                        clip |= r
-                    # grow to the other panels of the same figure: stacked close above it, or level with it
-                    grown = True
-                    while grown:
-                        grown = False
-                        for r in regions:
-                            if r in clip or r.y1 > cap.y0 + 4:
-                                continue
-                            level = r.y0 < clip.y1 and r.y1 > clip.y0
-                            stacked = clip.y0 - r.y1 < 40 and r.y1 <= clip.y0 + 4 and r.x1 > clip.x0 and r.x0 < clip.x1
-                            if level or stacked or r.intersects(clip + (-12, -12, 12, 12)):
-                                clip |= r
-                                grown = True
-                    # short label lines just above the picture (panel titles, column headers) belong to it
-                    for t in sorted(texts, key=lambda t: -t.y1):
-                        if t.y1 <= clip.y0 + 2 and clip.y0 - t.y1 < 12 and t.height < 30 and t.x1 > clip.x0 and t.x0 < clip.x1 and t.width <= clip.width * 1.05:
-                            clip |= t
-                else:
-                    # no drawing found: take the empty-of-body-text band between the text above and the caption
-                    prev = [t for t in texts if t.y1 <= cap.y0 - 2 and t.x1 > cap.x0 and t.x0 < cap.x1 and t.height > 18 and t.width > cap.width * 0.6]
-                    top = max((t.y1 for t in prev), default=page.rect.height * 0.06)
-                    clip = pymupdf.Rect(cap.x0, top + 2, cap.x1, cap.y0 - 2)
-                    if clip.height < 80:
-                        continue
-                clip = (clip + (-4, -4, 4, 4)) & page.rect
-                if clip.width < 60 or clip.height < 40:
-                    continue
+            for _n, clip, caption in _figure_boxes(page, seen):
                 zoom = min(2.5, 1400 / max(clip.width, 1))
                 pix = page.get_pixmap(clip=clip, matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
                 name = f"{len(out) + 1:02d}.png"
                 pix.save(str(dest / name))
-                caption = _clean(" ".join("".join(s["text"] for s in ln["spans"]) for ln in lines))
                 out.append({"file": name, "caption": caption, "w": pix.width, "h": pix.height, "part": None})
-                seen.add(m.group(1))
                 if len(out) >= MAX_FIGURES:
                     break
     finally:

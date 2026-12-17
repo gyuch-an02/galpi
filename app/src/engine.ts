@@ -1,5 +1,5 @@
 // Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureBox, FigureExplain, SectionExplain } from "./types";
 
 export interface EngineInfo {
   port: number;
@@ -72,7 +72,9 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   authStatus: () => call<AuthStatus>("GET", "/auth/status"),
   debugLog: () => call<{ log: string }>("GET", "/debug/log"),
-  login: () => call<{ started: boolean }>("POST", "/auth/login"),
+  login: (console = false) => call<{ state: string; url?: string | null }>("POST", "/auth/login", { console }),
+  cancelLogin: () => call<{ state: string }>("POST", "/auth/login/cancel"),
+  logout: () => call<{ loggedOut: boolean }>("POST", "/auth/logout"),
   recent: () => call<{ papers: RecentPaper[] }>("GET", "/papers/recent"),
   library: () => call<{ papers: LibraryPaper[] }>("GET", "/library"),
   addPapers: (paths: string[], folder: number | null = null) =>
@@ -116,6 +118,11 @@ export const api = {
   explain: (sha: string, ids: string[]) => call<{ ids: string[]; text: string }>("POST", `/papers/${sha}/explain`, { ids }),
   define: (sha: string, term: string, id: string) => call<{ text: string }>("POST", `/papers/${sha}/define`, { term, id }),
   translate: (sha: string, ids: string[]) => call<{ items: { id: string; ko: string }[] }>("POST", `/papers/${sha}/translate`, { ids }),
+  explainSection: (sha: string, sid: string) => call<SectionExplain>("POST", `/papers/${sha}/sections/${encodeURIComponent(sid)}/explain`, {}),
+  paperFigures: (sha: string) => call<{ figures: FigureBox[] }>("GET", `/papers/${sha}/figures`),
+  explainFigure: (sha: string, n: string) => call<FigureExplain>("POST", `/papers/${sha}/figures/${encodeURIComponent(n)}/explain`, {}),
+  translations: (sha: string) => call<WholeTranslation>("GET", `/papers/${sha}/translate-all`),
+  translateAll: (sha: string) => call<WholeTranslation>("POST", `/papers/${sha}/translate-all`, {}),
   async fileUrl(sha: string) {
     const { port, token } = await connect();
     return `http://127.0.0.1:${port}/papers/${sha}/file?token=${encodeURIComponent(token)}`;

@@ -24,6 +24,7 @@ export function TitleBar(props: {
   feedCount: number;
   streak: { count: number; met: boolean } | null;
   onStreak: () => void;
+  onHelp: () => void;
 }) {
   const { tabs, active, onSelect, onClose, onOpen } = props;
   return (
@@ -48,6 +49,7 @@ export function TitleBar(props: {
           tabIndex={0}
           aria-selected={active === null && props.home === "feed"}
           className="tab lib"
+          data-tour="feed-tab"
           onClick={props.onFeed}
           onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && props.onFeed()}
         >
@@ -84,6 +86,7 @@ export function TitleBar(props: {
         ))}
         <IconButton icon="add" label="PDF 추가" iconSize={16} style={{ width: 30, height: 30 }} onClick={onOpen} />
       </div>
+      <IconButton icon="question_circle" label="도움말 (F1)" data-tour="help" iconSize={18} style={{ width: 30, height: 30, marginRight: 2 }} onClick={props.onHelp} />
       {props.streak && (
         <button type="button" className={`streak-chip ${props.streak.met ? "met" : ""}`} onClick={props.onStreak} title={props.streak.met ? "오늘 목표를 채웠어요" : "오늘 목표를 채우면 이어져요"}>
           <Icon name={props.streak.met ? "fire_filled" : "fire"} size={16} />

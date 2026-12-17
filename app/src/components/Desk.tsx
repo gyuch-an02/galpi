@@ -4,9 +4,11 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { api } from "../engine";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
-import type { Analysis, CitationMarker, Facet, Rect, RefEntry } from "../types";
+import type { Analysis, CitationMarker, Facet, Rect, RefEntry, WholeTranslation, FigureBox } from "../types";
 import { GMark, Icon, IconButton, Menu, useDismiss } from "../ui";
 import { RefPop } from "./RefPop";
+import { FigPop } from "./FigPop";
+import { reducedMotion } from "../lib/motion";
 
 export interface CiteMark {
   id: string;
@@ -17,7 +19,14 @@ type Card =
   | { kind: "explain"; ids: string[]; text?: string; error?: string }
   | { kind: "translate"; ids: string[]; items?: { id: string; ko: string }[]; error?: string };
 
-type TrPanel = { title: string; ids: string[]; items?: Map<string, string>; error?: string };
+type TrPanel = {
+  title: string;
+  ids: string[];
+  items?: Map<string, string>;
+  error?: string;
+  /** the whole paper, translated in the background: how far it has got */
+  whole?: { state: WholeTranslation["state"]; done: number; total: number };
+};
 
 const GAP = 28;
 const PAD_TOP = 72;
@@ -254,6 +263,16 @@ export function Desk(props: {
   const onReadingRef = useRef(props.onReading);
   onReadingRef.current = props.onReading;
   const settleRef = useRef<() => void>(() => {});
+  // After the reader clicks a sentence, the guess from the scroll position waits until they have
+  // scrolled half a screen away from where they clicked.
+  const pinned = useRef<{ top: number } | null>(null);
+  const pinReading = (id: string) => {
+    const el = scroller.current;
+    if (!el) return;
+    pinned.current = { top: el.scrollTop };
+    window.clearTimeout(saveTimer.current);
+    onReadingRef.current(id);
+  };
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
@@ -271,6 +290,10 @@ export function Desk(props: {
     const p = pageAt(line);
     setPageNo(p);
     if (!ready.current) return;
+    if (pinned.current) {
+      if (Math.abs(top - pinned.current.top) < el.clientHeight * 0.5) return;
+      pinned.current = null;
+    }
     const ptY = (line - offsets[p]) / s;
     const cands = (idx.byPage[p] ?? []).filter((x) => isReadable(x));
     let pick = cands[cands.length - 1];
@@ -372,6 +395,7 @@ export function Desk(props: {
   useEffect(() => {
     if (!props.jump) return;
     remember();
+    pinned.current = null;
     // a jump from the contents moves the bookmark; a look at a cited sentence does not
     jumping.current = true;
     window.clearTimeout(saveTimer.current);
@@ -400,6 +424,7 @@ export function Desk(props: {
         clearSel();
         setTerm(null);
         setRefPop(null);
+        setFigPop(null);
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
@@ -420,12 +445,15 @@ export function Desk(props: {
 
   const onPageClick = (page: number, e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest("button, input, .pcard, .term-pop, .ref-pop, .pickbar")) return;
+    setFigPop(null);
     const box = e.currentTarget.getBoundingClientRect();
     const hit = hitTest(idx, page, (e.clientX - box.left) / s, (e.clientY - box.top) / s);
     setTerm(null);
     setRefPop(null);
     if (!hit) return clearSel();
     if (pickMode) return props.onPickSentence(hit.id);
+    // a click says "I am reading here": the ribbon and the current section move to this sentence
+    pinReading(hit.id);
     if (e.shiftKey && sel.length) setSel(range(idx, sel[0], hit.id));
     else setSel(sel.length === 1 && sel[0] === hit.id ? [] : [hit.id]);
     setCard(null);
@@ -478,6 +506,72 @@ export function Desk(props: {
       setTr((t) => (t && t.ids === ids ? { ...t, error: (e as Error).message } : t));
     }
   };
+
+  // ---- figures: a G at each one's corner opens Claude's explanation -----------------------
+  const [figs, setFigs] = useState<FigureBox[]>([]);
+  // which figure's explanation is open, and which way it opens so it stays on screen
+  const [figPop, setFigPop] = useState<{ n: string; up: boolean; room: number } | null>(null);
+  useEffect(() => {
+    let dead = false;
+    setFigs([]);
+    setFigPop(null);
+    api.paperFigures(sha).then(
+      (r) => !dead && setFigs(r.figures),
+      () => {},
+    );
+    return () => {
+      dead = true;
+    };
+  }, [sha]);
+
+  const layerRef = useRef(new Map<number, HTMLDivElement>());
+
+  // ---- the whole paper -----------------------------------------------------------------
+  const allIds = useMemo(() => idx.map.sentences.filter(isReadable).map((x) => x.id), [idx]);
+  const takeWhole = (w: WholeTranslation) =>
+    setTr((t) =>
+      t && t.whole
+        ? { ...t, items: new Map(Object.entries(w.items)), whole: { state: w.state, done: w.done, total: w.total }, error: w.state === "error" ? (w.error ?? "번역하다 멈췄어요.") : undefined }
+        : t,
+    );
+  const translateWhole = async () => {
+    setTrMenu(false);
+    setTr({ title: "논문 전체 번역", ids: allIds, items: new Map(), whole: { state: "running", done: 0, total: allIds.length } });
+    try {
+      takeWhole(await api.translateAll(sha));
+    } catch (e) {
+      setTr((t) => (t && t.whole ? { ...t, error: (e as Error).message, whole: { ...t.whole, state: "error" } } : t));
+    }
+  };
+  const wholeRunning = tr?.whole?.state === "running";
+  useEffect(() => {
+    if (!wholeRunning) return;
+    const t = window.setInterval(() => {
+      api.translations(sha).then(takeWhole, () => {});
+    }, 2500);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wholeRunning, sha]);
+  // the panel keeps the section being read in view, unless the reader is busy in the panel
+  const trList = useRef<HTMLOListElement>(null);
+  const trBusy = useRef(false);
+  const alignTr = (smooth: boolean) => {
+    if (!currentSection || trBusy.current) return;
+    const box = trList.current;
+    const head = box?.querySelector<HTMLElement>(`[data-sec="${CSS.escape(currentSection)}"]`);
+    if (!box || !head) return;
+    const top = head.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6;
+    box.scrollTo({ top, behavior: smooth && !reducedMotion() ? "smooth" : "auto" });
+  };
+  // when the reader moves to another section, glide there
+  useEffect(() => {
+    if (tr?.whole) alignTr(true);
+  }, [currentSection, !!tr?.whole]); // eslint-disable-line react-hooks/exhaustive-deps
+  // translations arriving change the heights above: keep the section where it was
+  const trCount = tr?.whole ? (tr.items?.size ?? 0) : -1;
+  useLayoutEffect(() => {
+    if (trCount >= 0) alignTr(false);
+  }, [trCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- search ---------------------------------------------------------------------
   const matches = useMemo(() => {
@@ -644,6 +738,50 @@ export function Desk(props: {
         );
       }
     }
+    // a G at the top-left corner of each figure: in the margin beside it if that is empty,
+    // else just above it, else inside the corner
+    for (const f of figs) {
+      if (f.page !== p) continue;
+      const size = 30 / s;
+      const [x0, y0] = f.rect;
+      const spots = [
+        { x: x0 - size - 4 / s, y: y0 + 2 / s },
+        { x: x0, y: y0 - size - 4 / s },
+        { x: x0 + 4 / s, y: y0 + 4 / s },
+      ];
+      const free = (c: { x: number; y: number }) =>
+        c.x >= 2 / s &&
+        c.y >= 2 / s &&
+        !sents.some((o) => rectsOn(o.rects, p).some((r) => r[1] < c.x + size && r[3] > c.x && r[2] < c.y + size && r[4] > c.y));
+      const spot = spots.find(free) ?? spots[2];
+      const open = figPop?.n === f.n;
+      out.push(
+        <button
+          key={`fig${f.n}`}
+          type="button"
+          className={`fig-g ${open ? "on" : ""}`}
+          aria-label={`Figure ${f.n} 설명 보기`}
+          aria-expanded={open}
+          title={`Figure ${f.n} 설명 보기`}
+          style={{ left: spot.x * s, top: spot.y * s }}
+          onClick={(e) => {
+            e.stopPropagation();
+            clearSel();
+            setTerm(null);
+            setRefPop(null);
+            if (open) return setFigPop(null);
+            const b = e.currentTarget.getBoundingClientRect();
+            const v = scroller.current!.getBoundingClientRect();
+            const below = v.bottom - b.bottom - 12;
+            const above = b.top - v.top - 12;
+            const up = below < 420 && above > below;
+            setFigPop({ n: f.n, up, room: Math.max(260, Math.min(520, up ? above : below)) });
+          }}
+        >
+          <GMark size={22} />
+        </button>,
+      );
+    }
     // the ribbon runs down the right margin to the line being read
     if (readingSent && !focus) {
       const rs = rectsOn(readingSent.rects, p);
@@ -794,6 +932,36 @@ export function Desk(props: {
     );
   };
 
+  const figUi = (p: number) => {
+    const f = figPop ? figs.find((x) => x.n === figPop.n) : undefined;
+    if (!f || !figPop || f.page !== p) return null;
+    const [pw, ph] = pages[p];
+    const btn = layerRef.current.get(p)?.querySelector<HTMLElement>(`.fig-g[aria-expanded="true"]`);
+    const bx = btn ? btn.offsetLeft : f.rect[0] * s;
+    const by = btn ? btn.offsetTop : f.rect[1] * s;
+    const width = 440;
+    const left = Math.max(8, Math.min(bx, pw * s - width - 8));
+    return (
+      <FigPop
+        key={`fig${f.n}`}
+        sha={sha}
+        fig={f}
+        left={left}
+        top={figPop.up ? undefined : by + 36}
+        bottom={figPop.up ? ph * s - by + 6 : undefined}
+        maxHeight={figPop.room}
+        origin={`${Math.round(bx + 15 - left)}px ${figPop.up ? "100%" : "0"}`}
+        textOf={(id) => idx.byId.get(id)?.text ?? ""}
+        onJump={(id) => {
+          remember();
+          scrollToSentence(id, 0.35);
+          setFlash({ id, n: Date.now() });
+        }}
+        onClose={() => setFigPop(null)}
+      />
+    );
+  };
+
   const termUi = (p: number) => {
     if (!term || !analysis) return null;
     const t = analysis.terms[term.i];
@@ -829,11 +997,13 @@ export function Desk(props: {
       <div className="dtool" role="toolbar" aria-label="보기 도구">
         <IconButton icon="panel_left" label={props.sidebarOpen ? "목차 접기" : "목차 펴기"} aria-expanded={props.sidebarOpen} onClick={props.onToggleSidebar} />
         <span className="sep" aria-hidden="true" />
-        <IconButton icon="zoom_out" label="축소" onClick={() => zoomTo(s - 0.1)} />
-        <button type="button" className="num" style={{ minWidth: 46 }} title="폭에 맞추기" onClick={() => setScale(null)}>
-          {Math.round(s * 100)}%
-        </button>
-        <IconButton icon="zoom_in" label="확대" onClick={() => zoomTo(s + 0.1)} />
+        <div className="tgroup" data-tour="zoom">
+          <IconButton icon="zoom_out" label="축소" onClick={() => zoomTo(s - 0.1)} />
+          <button type="button" className="num" style={{ minWidth: 46 }} title="폭에 맞추기" onClick={() => setScale(null)}>
+            {Math.round(s * 100)}%
+          </button>
+          <IconButton icon="zoom_in" label="확대" onClick={() => zoomTo(s + 0.1)} />
+        </div>
         <span className="sep pageno" aria-hidden="true" />
         <span className="num pageno" style={{ minWidth: 52 }} aria-label={`${pages.length}쪽 중 ${pageNo + 1}쪽`}>
           {pageNo + 1} / {pages.length}
@@ -873,7 +1043,7 @@ export function Desk(props: {
           </div>
         ) : (
           <>
-            <div style={{ position: "relative" }}>
+            <div style={{ position: "relative" }} data-tour="hl">
               <button type="button" className="tog" title="하이라이트" aria-pressed={hlAll} aria-expanded={hlMenu} onClick={() => setHlMenu((v) => !v)}>
                 <Icon name="highlight" size={18} />
                 <span className="tlabel">하이라이트</span>
@@ -910,6 +1080,7 @@ export function Desk(props: {
                 </div>
               </Menu>
             </div>
+            <div className="tgroup" data-tour="tools">
             <div style={{ position: "relative" }}>
               <button type="button" className="tog" title="번역" aria-pressed={!!tr} aria-expanded={trMenu} onClick={() => setTrMenu((v) => !v)}>
                 <Icon name="translate" size={18} />
@@ -934,6 +1105,9 @@ export function Desk(props: {
                 <button type="button" role="menuitem" onClick={() => translateIds(`${pageNo + 1}쪽 번역`, pageIds(pageNo))}>
                   이 쪽 번역
                 </button>
+                <button type="button" role="menuitem" onClick={translateWhole}>
+                  논문 전체 번역
+                </button>
                 {tr && (
                   <button
                     type="button"
@@ -952,6 +1126,7 @@ export function Desk(props: {
               <Icon name="eye_tracking" size={18} />
               <span className="tlabel">집중</span>
             </button>
+            </div>
             <span className="sep" aria-hidden="true" />
             <IconButton icon="search" label="찾기" onClick={() => setFinding(true)} />
           </>
@@ -965,11 +1140,19 @@ export function Desk(props: {
               <div key={p} className="page" style={{ width: pw * s, height: ph * s }}>
                 <PageCanvas doc={doc} page={p} scale={s} active={visible.has(p)} />
                 {visible.has(p) && (
-                  <div className={`layer ${pickMode ? "pick" : ""}`} onClick={(e) => onPageClick(p, e)}>
+                  <div
+                    className={`layer ${pickMode ? "pick" : ""}`}
+                    ref={(el) => {
+                      if (el) layerRef.current.set(p, el);
+                      else layerRef.current.delete(p);
+                    }}
+                    onClick={(e) => onPageClick(p, e)}
+                  >
                     {layer(p)}
                     {pickUi(p)}
                     {termUi(p)}
                     {refUi(p)}
+                    {figUi(p)}
                   </div>
                 )}
               </div>
@@ -985,9 +1168,81 @@ export function Desk(props: {
             <h3>{tr.title}</h3>
             <IconButton icon="dismiss" label="번역 닫기" size="sm" onClick={() => setTr(null)} />
           </div>
-          {tr.error && <p className="wait" style={{ color: "var(--warn)" }}>{tr.error}</p>}
-          {!tr.items && !tr.error && <p className="wait">번역하는 중이에요</p>}
-          {tr.items && (
+          {tr.error && (
+            <p className="wait" style={{ color: "var(--warn)" }}>
+              {tr.error}
+              {tr.whole && (
+                <>
+                  {" "}
+                  <button type="button" className="linkish" onClick={translateWhole}>
+                    이어서 번역
+                  </button>
+                </>
+              )}
+            </p>
+          )}
+          {tr.whole && tr.whole.state !== "done" && !tr.error && (
+            <div className="tr-progress" role="status">
+              <span>
+                번역하는 중이에요 · {tr.whole.done}/{tr.whole.total} 문장
+              </span>
+              <span className="bar" aria-hidden>
+                <span style={{ transform: `scaleX(${tr.whole.total ? tr.whole.done / tr.whole.total : 0})` }} />
+              </span>
+            </div>
+          )}
+          {tr.whole && tr.items && (
+            <ol
+              ref={trList}
+              className="whole"
+              onPointerEnter={() => (trBusy.current = true)}
+              onPointerLeave={() => (trBusy.current = false)}
+            >
+              {tr.ids.map((id, i) => {
+                const x = idx.byId.get(id)!;
+                const prev = i ? idx.byId.get(tr.ids[i - 1]) : undefined;
+                const sec = x.section ? idx.sectionById.get(x.section) : undefined;
+                const opens = sec && (!prev || prev.section !== x.section);
+                if (x.kind === "heading" && sec && sec.id === id) {
+                  return (
+                    <li key={id} data-sec={sec.id} className="tr-sec">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          remember();
+                          pinned.current = null;
+                          scrollToSentence(sec.id, 0.3);
+                        }}
+                      >
+                        {tr.items?.get(id) ?? sec.title}
+                      </button>
+                    </li>
+                  );
+                }
+                const ko = tr.items?.get(id);
+                return (
+                  <li key={id} data-sec={opens ? sec!.id : undefined}>
+                    <button
+                      type="button"
+                      className={ko ? undefined : "pending"}
+                      onMouseEnter={() => setTrHover(id)}
+                      onMouseLeave={() => setTrHover(null)}
+                      onFocus={() => setTrHover(id)}
+                      onBlur={() => setTrHover(null)}
+                      onClick={() => {
+                        remember();
+                        scrollToSentence(id, 0.35);
+                      }}
+                    >
+                      {ko ?? x.text}
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          {!tr.whole && !tr.items && !tr.error && <p className="wait">번역하는 중이에요</p>}
+          {!tr.whole && tr.items && (
             <ol>
               {tr.ids.map((id) => (
                 <li key={id}>

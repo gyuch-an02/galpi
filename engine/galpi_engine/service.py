@@ -58,6 +58,8 @@ class Service:
         from .progress import Progress
 
         self.progress = Progress(self)
+        self._tr_jobs: dict[str, dict] = {}
+        self._sec_jobs: dict[str, asyncio.Future] = {}
         self.figures_dir = store.path.parent / "figures"
         self._figure_gate = asyncio.Semaphore(1)
         self._figure_locks: dict[str, asyncio.Lock] = {}
@@ -611,6 +613,162 @@ class Service:
                     out[item["id"]] = item.get("ko", "")
                     self.store.cache_put(_key("tr", sha, [item["id"]]), item.get("ko", ""))
         return {"items": [{"id": i, "ko": out[i]} for i in ids if i in out]}
+
+    # what each section does, explained as the reader reaches it --------------------------
+    async def explain_section(self, sha: str, sid: str, model: str = DEFAULT_MODEL) -> dict:
+        pm = self._map(sha)
+        sec = next((x for x in pm.sections if x.id == sid), None)
+        if not sec:
+            raise KeyError(sid)
+        body = [x for x in pm.sentences if x.section == sid and x.kind in ("body", "caption")]
+        if len(body) < 2 or BACK_MATTER.search(sec.title):
+            return {"id": sid, "role": "", "points": [], "watch": "", "empty": True}
+        key = _key("secx", sha, [sid])
+        out = self.store.cache_get(key)
+        if out is not None:
+            return {"id": sid, **out}
+        # one call per section even when the reader and the look-ahead ask at once
+        running = self._sec_jobs.get(key)
+        if running is None:
+            running = asyncio.ensure_future(self._explain_section(sha, sid, sec.title, body, key, model))
+            self._sec_jobs[key] = running
+            running.add_done_callback(lambda _f: self._sec_jobs.pop(key, None))
+        return {"id": sid, **(await asyncio.shield(running))}
+
+    async def _explain_section(self, sha: str, sid: str, title: str, body: list, key: str, model: str) -> dict:
+        row = self.store.get_paper(sha)
+        claim = ""
+        if row and row["analysis_json"]:
+            claim = (json.loads(row["analysis_json"]) or {}).get("core_claim", "")
+        res = await self.brain.json(
+            prompts.ANALYZE_SYSTEM,
+            prompts.SECTION_TASK.format(
+                claim=claim or "(not summarised yet)",
+                title=title,
+                section="\n".join(f"[{x.id}] {x.text}" for x in body[:160]),
+            ),
+            prompts.SECTION_SCHEMA,
+            model,
+        )
+        ids = {x.id for x in body}
+        points = []
+        for pt in res.get("points") or []:
+            text = str(pt.get("text") or "").strip()
+            if text:
+                points.append({"text": text, "ids": [i for i in pt.get("ids") or [] if i in ids][:3]})
+        out = {"role": str(res.get("role") or "").strip(), "points": points[:4], "watch": str(res.get("watch") or "").strip()}
+        self.store.cache_put(key, out)
+        return out
+
+    # figures in the open paper --------------------------------------------------------
+    async def paper_figures(self, sha: str) -> dict:
+        """Where each figure sits, found once per paper."""
+        key = _key("figs", sha, ["boxes"])
+        figs = self.store.cache_get(key)
+        if figs is None:
+            from . import figures
+
+            path = self.paper_path(sha)
+            figs = await asyncio.get_running_loop().run_in_executor(None, figures.locate, path)
+            self.store.cache_put(key, figs)
+        return {"figures": figs}
+
+    async def explain_figure(self, sha: str, n: str, model: str = DEFAULT_MODEL) -> dict:
+        """Claude looks at one figure, with its caption and the sentences that cite it."""
+        from . import figures
+
+        figs = (await self.paper_figures(sha))["figures"]
+        fig = next((f for f in figs if f["n"] == n), None)
+        if not fig:
+            raise KeyError(n)
+        mentions = _figure_mentions(self._map(sha), n)
+        key = _key("figx", sha, [n])
+        out = self.store.cache_get(key)
+        if out is None:
+            png = await asyncio.get_running_loop().run_in_executor(None, figures.render, self.paper_path(sha), fig["page"], fig["rect"])
+            res = await self.brain.json(
+                prompts.FIGURE_SYSTEM,
+                prompts.FIGURE_TASK.format(
+                    n=n,
+                    caption=fig["caption"],
+                    mentions="\n".join(f"[{s.id}] {s.text}" for s in mentions[:12]) or "(none)",
+                ),
+                prompts.FIGURE_SCHEMA,
+                model,
+                images=[(png, "image/png")],
+            )
+            out = {k: str(res.get(k) or "").strip() for k in ("what", "read", "finding", "caveat")}
+            self.store.cache_put(key, out)
+        return {"n": n, **out, "mentions": [s.id for s in mentions]}
+
+    def translations(self, sha: str) -> dict:
+        """Every sentence of the paper that is already translated, and how the whole-paper job stands."""
+        pm = self._map(sha)
+        ids = _translatable(pm)
+        items = {}
+        for i in ids:
+            c = self.store.cache_get(_key("tr", sha, [i]))
+            if c:
+                items[i] = c
+        job = self._tr_jobs.get(sha)
+        state = job["state"] if job else ("done" if ids and len(items) == len(ids) else "idle")
+        return {"state": state, "done": len(items), "total": len(ids), "error": job.get("error") if job else None, "items": items}
+
+    def translate_all(self, sha: str) -> dict:
+        """Translate the whole paper in the background, section by section in reading order."""
+        job = self._tr_jobs.get(sha)
+        if job and job["state"] == "running":
+            return self.translations(sha)
+        pm = self._map(sha)
+        if all(self.store.cache_get(_key("tr", sha, [i])) for i in _translatable(pm)):
+            self._tr_jobs[sha] = {"state": "done", "error": None}
+            return self.translations(sha)
+        self._tr_jobs[sha] = {"state": "running", "error": None}
+
+        async def run():
+            ids = [i for i in _translatable(pm) if not self.store.cache_get(_key("tr", sha, [i]))]
+            try:
+                for start in range(0, len(ids), 60):
+                    await self.translate(sha, ids[start: start + 60])
+                self._tr_jobs[sha] = {"state": "done", "error": None}
+            except Exception as e:  # noqa: BLE001  what was done stays; the rest can be tried again
+                log.warning("whole translation stopped: %s", e)
+                self._tr_jobs[sha] = {"state": "error", "error": str(e) or "번역하다 멈췄어요."}
+
+        self._tr_jobs[sha]["task"] = asyncio.get_running_loop().create_task(run())
+        return self.translations(sha)
+
+
+# end matter that needs no explaining
+BACK_MATTER = re.compile(
+    r"acknowledg|author(s|'s)? contribution|competing interest|conflicts? of interest|declaration|data availability|code availability|"
+    r"availability of data|funding|references|bibliography|additional information|supplementary|ethics|reporting summary",
+    re.I,
+)
+
+
+def _figure_mentions(pm: PaperMap, n: str) -> list:
+    """Body sentences that point at main-text Figure n (not a supplementary one of the same number)."""
+    pat = re.compile(r"\b(?:Fig(?:ure)?s?\.?)\s*" + re.escape(n) + r"(?![0-9])", re.I)
+    out = []
+    for x in pm.sentences:
+        if x.kind != "body":
+            continue
+        for m in pat.finditer(x.text):
+            before = x.text[max(0, m.start() - 24): m.start()].lower()
+            if "suppl" in before or "extended data" in before:
+                continue
+            out.append(x)
+            break
+    return out
+
+
+# Whole-paper translation --------------------------------------------------------
+TRANSLATABLE = {"title", "heading", "body", "caption"}
+
+
+def _translatable(pm: PaperMap) -> list[str]:
+    return [x.id for x in pm.sentences if x.kind in TRANSLATABLE]
 
 
 def _key(kind: str, sha: str, parts: list[str]) -> str:

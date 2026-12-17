@@ -374,7 +374,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
                 <span className="count">{newCount || ""}</span>
               </button>
             </div>
-            <div className={`lib-folder top ${pane === "later" ? "active" : ""}`}>
+            <div className={`lib-folder top ${pane === "later" ? "active" : ""}`} data-tour="later">
               <button type="button" className="name" aria-current={pane === "later" ? "page" : undefined} onClick={() => setPane("later")}>
                 <Icon name="bookmark" size={18} />
                 <span className="label">나중에 볼 논문</span>

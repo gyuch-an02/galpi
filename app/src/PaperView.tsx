@@ -330,6 +330,7 @@ export function PaperView(props: {
         onCommit={commitAsst}
       />
       <Assistant
+        sha={sha}
         idx={idx}
         analysis={analysis}
         analysisState={analysisState}

@@ -9,8 +9,10 @@ import { PaperView } from "./PaperView";
 import { Library, type LibMessage, type LibView } from "./components/Library";
 import { Feed } from "./components/Feed";
 import { Celebrate, RecordDialog, ReviewDialog, TodayPanel } from "./components/Today";
+import { SignInPanel, Welcome, useSignInWatch } from "./components/Welcome";
+import { Tour, setToursAuto, tourSeen, toursAuto, type TourName } from "./components/Tour";
+import { HelpDialog } from "./components/Help";
 import { checkForUpdate, type UpdateInfo } from "./lib/updater";
-import { Icon } from "./ui";
 
 const TABS_KEY = "galpi:tabs";
 
@@ -64,7 +66,6 @@ export default function App() {
   const [engineError, setEngineError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [auth, setAuth] = useState<AuthStatus | null>(null);
-  const [waitingLogin, setWaitingLogin] = useState(false);
   const [tabs, setTabs] = useState<OpenedPaper[]>([]);
   const [active, setActive] = useState<string | null>(null);
   const [library, setLibrary] = useState<LibraryPaper[] | null>(null);
@@ -244,15 +245,43 @@ export default function App() {
     localStorage.setItem(TABS_KEY, JSON.stringify({ paths, active: tabs.find((t) => t.sha === active)?.path ?? null }));
   }, [tabs, active, connected]);
 
-  // while the sign-in window is open, check every few seconds
+  // while a sign-in is open on Anthropic's page, check whether it finished
+  useSignInWatch(auth, refreshAuth);
+
+  // help and the tours: F1 or ? opens help; each screen's tour runs once after the welcome screen
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [tour, setTour] = useState<TourName | null>(null);
+  const [tourOffer, setTourOffer] = useState(() => localStorage.getItem("galpi:tour-offer") === "1");
   useEffect(() => {
-    if (!waitingLogin) return;
-    const t = setInterval(async () => {
-      const a = await refreshAuth();
-      if (a?.loggedIn) setWaitingLogin(false);
-    }, 3000);
-    return () => clearInterval(t);
-  }, [waitingLogin, refreshAuth]);
+    const key = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest?.("input, textarea, [contenteditable='true']");
+      if (e.key === "F1" || (e.key === "?" && !typing && !e.ctrlKey && !e.altKey)) {
+        e.preventDefault();
+        setHelpOpen(true);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  // a new install starts on the welcome screen; someone who already reads with Galpi does not
+  const [welcome, setWelcome] = useState(false);
+  useEffect(() => {
+    if (!connected || !auth || library === null || localStorage.getItem("galpi:welcomed")) return;
+    if (auth.loggedIn && library.length > 0) {
+      localStorage.setItem("galpi:welcomed", "1");
+      localStorage.setItem("galpi:tour-offer", "1");
+      setTourOffer(true);
+    } else setWelcome(true);
+  }, [connected, auth, library]);
+
+  // the first visit to the feed or to a paper brings its tour, once the screen has settled
+  const screen: TourName = active ? "reader" : home === "feed" ? "feed" : "library";
+  useEffect(() => {
+    if (welcome || tour || helpOpen || !toursAuto() || tourSeen(screen)) return;
+    const t = setTimeout(() => setTour(screen), screen === "library" ? 500 : 1800);
+    return () => clearTimeout(t);
+  }, [screen, welcome, tour, helpOpen]);
 
   // drop a PDF onto the window
   useEffect(() => {
@@ -281,10 +310,14 @@ export default function App() {
   const login = async () => {
     try {
       await api.login();
-      setWaitingLogin(true);
-    } catch (e) {
-      setAuth((a) => ({ ...(a ?? { cli: null, loggedIn: false }), reason: (e as Error & { kind?: string }).kind === "missing_cli" ? "missing_cli" : "logged_out" }));
+    } catch {
+      /* the panel shows what went wrong from the status */
     }
+    await refreshAuth();
+  };
+  const logout = async () => {
+    await api.logout();
+    await refreshAuth();
   };
 
   const viewFolder = typeof libView === "number" ? libView : null;
@@ -470,6 +503,7 @@ export default function App() {
     <SideFooter
       auth={auth}
       onLogin={login}
+      onLogout={logout}
       theme={theme}
       onTheme={setTheme}
       update={update}
@@ -492,36 +526,10 @@ export default function App() {
           <p>앱을 닫았다가 다시 열어 보세요. 그래도 안 되면 백신 프로그램이 galpi-engine.exe를 막고 있지 않은지 확인해 주세요.</p>
         </div>
       )}
-      {connected && auth?.reason === "npm_only" && (
+      {connected && auth && !auth.loggedIn && !welcome && (
         <div className="notice">
-          <h2>Claude Code를 네이티브 버전으로 설치해 주세요</h2>
-          <p>이 PC에는 npm으로 설치한 Claude Code(claude.cmd)만 있어요. Windows에서는 보안 문제로 갈피가 이 방식의 Claude Code를 실행할 수 없어요.</p>
-          <p>
-            Windows PowerShell에서 <code>irm https://claude.ai/install.ps1 | iex</code> 를 실행해 네이티브 버전을 설치한 뒤 갈피를 다시 열어 주세요.
-          </p>
-        </div>
-      )}
-      {connected && auth?.reason === "missing_cli" && (
-        <div className="notice">
-          <h2>Claude Code가 필요해요</h2>
-          <p>갈피는 이 PC에 설치된 Claude Code의 로그인으로 내 Claude 구독을 써요. Claude Code를 설치한 뒤 갈피를 다시 열어 주세요.</p>
-          <p>
-            Windows PowerShell에서 <code>irm https://claude.ai/install.ps1 | iex</code> 를 실행하면 설치돼요.
-          </p>
-        </div>
-      )}
-      {connected && auth && !auth.loggedIn && auth.reason !== "missing_cli" && auth.reason !== "npm_only" && (
-        <div className="notice">
-          <h2>Claude 계정으로 로그인해 주세요</h2>
-          <p>
-            {waitingLogin
-              ? "열린 창에서 로그인을 마치면 여기가 저절로 바뀌어요."
-              : "로그인은 Anthropic의 로그인 창에서 해요. 갈피는 비밀번호나 토큰을 받지도, 저장하지도 않아요."}
-          </p>
-          <button type="button" className="primary" onClick={login} disabled={waitingLogin}>
-            <Icon name="person" size={18} />
-            {waitingLogin ? "로그인 기다리는 중" : "Claude로 로그인"}
-          </button>
+          <h2>{auth.reason === "missing_cli" || auth.reason === "npm_only" ? "Claude Code가 필요해요" : "Claude 계정으로 로그인해 주세요"}</h2>
+          <SignInPanel auth={auth} onRefresh={refreshAuth} compact />
         </div>
       )}
     </>
@@ -541,6 +549,7 @@ export default function App() {
         feedCount={feedCount}
         streak={today ? { count: today.streak.count, met: today.streak.todayMet } : null}
         onStreak={() => refreshToday().then(() => setRecordOpen(true))}
+        onHelp={() => setHelpOpen(true)}
       />
       {current ? (
         <PaperView
@@ -634,6 +643,47 @@ export default function App() {
         />
       )}
       {cheer && <Celebrate text={cheer} onDone={() => setCheer(null)} />}
+      {welcome && (
+        <Welcome
+          auth={auth}
+          onRefresh={refreshAuth}
+          onAddPdf={addDialog}
+          onDone={(withTour) => {
+            localStorage.setItem("galpi:welcomed", "1");
+            setToursAuto(withTour);
+            setWelcome(false);
+          }}
+        />
+      )}
+      {tourOffer && !welcome && !tour && screen === "library" && (
+        <div className="tour-offer" role="status">
+          <span>새로 생긴 둘러보기로 갈피의 기능을 1분 안에 볼 수 있어요. 도움말은 F1이에요.</span>
+          <button
+            type="button"
+            className="primary"
+            onClick={() => {
+              localStorage.removeItem("galpi:tour-offer");
+              setTourOffer(false);
+              setToursAuto(true);
+              setTour("library");
+            }}
+          >
+            둘러보기
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => {
+              localStorage.removeItem("galpi:tour-offer");
+              setTourOffer(false);
+            }}
+          >
+            닫기
+          </button>
+        </div>
+      )}
+      {tour && <Tour key={tour} name={tour} onClose={() => setTour(null)} />}
+      {helpOpen && <HelpDialog onClose={() => setHelpOpen(false)} onTour={(t) => setTimeout(() => setTour(t), 150)} readerOpen={!!active} />}
     </div>
   );
 }

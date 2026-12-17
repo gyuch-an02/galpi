@@ -67,6 +67,10 @@ export interface AuthStatus {
   authMethod?: string;
   reason: string | null;
   models?: Record<string, string>;
+  /** what Claude Code tells about the signed-in account, when it says anything */
+  account?: Partial<Record<"email" | "emailAddress" | "accountEmail" | "orgName" | "organizationName" | "subscriptionType", string>>;
+  /** a sign-in started from Galpi: waiting on Anthropic's page, finished, or failed */
+  signin?: { state: "idle" | "waiting" | "done" | "failed"; url?: string | null; error?: string };
 }
 
 export interface RecentPaper {
@@ -270,3 +274,18 @@ export interface Session {
   question: string | null;
   minutes: number;
 }
+
+export type WholeTranslation = {
+  state: "idle" | "running" | "done" | "error";
+  done: number;
+  total: number;
+  error?: string | null;
+  items: Record<string, string>;
+};
+
+/** a figure found in the open PDF: its number, page and box in PDF points */
+export type FigureBox = { n: string; page: number; rect: [number, number, number, number]; caption: string };
+export type FigureExplain = { n: string; what: string; read: string; finding: string; caveat: string; mentions: string[] };
+
+/** what one section does and what to take from it, made when the reader reaches it */
+export type SectionExplain = { id: string; role: string; points: { text: string; ids: string[] }[]; watch: string; empty?: boolean };

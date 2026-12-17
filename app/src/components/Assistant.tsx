@@ -2,6 +2,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Analysis, Message } from "../types";
 import { splitTitle, type PaperIndex } from "../paper";
+import { NowSection } from "./NowSection";
 import { GMark, Icon, IconButton, Menu, Ribbon } from "../ui";
 import type { CiteMark } from "./Desk";
 
@@ -111,6 +112,7 @@ export function scopeLabel(idx: PaperIndex, scope: AskScope, currentSection: str
 }
 
 export function Assistant(props: {
+  sha: string;
   idx: PaperIndex;
   analysis: Analysis | null;
   analysisState: "idle" | "loading" | "ready" | "error";
@@ -169,8 +171,6 @@ export function Assistant(props: {
 
   const label = scopeLabel(idx, scope, props.currentSection);
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
-  const sec = props.sectionSummary ? idx.sectionById.get(props.sectionSummary) : null;
-  const secSum = props.sectionSummary ? analysis?.sections.find((x) => x.id === props.sectionSummary) : null;
 
   return (
     <aside className="assistant" aria-label="도우미">
@@ -216,18 +216,17 @@ export function Assistant(props: {
       <div className="a-body" ref={body}>
         {tab === "요약" ? (
           <>
-            {sec && (
-              <section className="blk section" aria-label="이 절 요약">
-                <h3>
-                  <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                    <GMark size={16} />
-                    {sec.title}
-                  </span>
-                  <IconButton icon="dismiss" label="이 절 요약 닫기" size="sm" onClick={props.onCloseSectionSummary} />
-                </h3>
-                <p>{secSum?.summary || (analysisState === "loading" ? "아직 요약하는 중이에요." : "이 절의 요약이 없어요.")}</p>
-              </section>
-            )}
+            <NowSection
+              sha={props.sha}
+              idx={idx}
+              analysis={analysis}
+              loggedIn={props.loggedIn}
+              pinned={props.sectionSummary}
+              current={props.currentSection}
+              onUnpin={props.onCloseSectionSummary}
+              onCiteHover={props.onCiteHover}
+              onCiteClick={props.onCiteClick}
+            />
             {analysisState === "ready" && analysis ? (
               <>
                 <p className="claim">{analysis.core_claim}</p>

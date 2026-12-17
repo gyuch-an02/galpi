@@ -495,7 +495,7 @@ export function Library(props: {
                 <span className="count">{unfiled || ""}</span>
               </button>
             </div>
-            <div className="lib-nav-head">
+            <div className="lib-nav-head" data-tour="folders">
               <h2 className="side-head">폴더</h2>
               <IconButton icon="folder_add" label="새 폴더" size="sm" onClick={() => setCreating(null)} />
             </div>
@@ -536,7 +536,7 @@ export function Library(props: {
                     : [inView.length ? `논문 ${inView.length}편` : "논문 없음", subfolders.length ? `폴더 ${subfolders.length}개` : ""].filter(Boolean).join(", ")}
               </p>
             </div>
-            <div className="lib-head-actions">
+            <div className="lib-head-actions" data-tour="add">
               <button type="button" className="ghost" onClick={props.onImportFolder} disabled={!props.canAdd || !!props.busy}>
                 <Icon name="folder_add" size={18} />
                 폴더째 가져오기

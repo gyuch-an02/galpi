@@ -7,6 +7,7 @@ import type { UpdateInfo } from "../lib/updater";
 import { api, isTauri } from "../engine";
 import { openExternal } from "../lib/open";
 import { applyPageTone, loadPageTone, type PageTone } from "../lib/pagetone";
+import { accountLabel } from "./Welcome";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -180,6 +181,7 @@ export function Sidebar(props: {
 export function SideFooter(props: {
   auth: AuthStatus | null;
   onLogin: () => void;
+  onLogout: () => Promise<void>;
   theme: ThemePref;
   onTheme: (t: ThemePref) => void;
   update: UpdateInfo | null;
@@ -188,6 +190,10 @@ export function SideFooter(props: {
 }) {
   const { auth, onLogin, theme, onTheme, update } = props;
   const [open, setOpen] = useState(false);
+  const [askOut, setAskOut] = useState(false);
+  const [outMsg, setOutMsg] = useState("");
+  const who = accountLabel(auth);
+  const switching = auth?.loggedIn && auth.signin?.state === "waiting";
   const [checkMsg, setCheckMsg] = useState("");
   const [installing, setInstalling] = useState<string | null>(null);
   const ref = useDismiss(open, () => setOpen(false));
@@ -255,11 +261,56 @@ export function SideFooter(props: {
           <NotifySettings />
           <h3 style={{ marginTop: 4 }}>Claude 계정</h3>
           <p className="line" style={{ margin: 0 }}>
-            {on ? "이 PC의 Claude Code 로그인을 써요. 질문과 요약은 내 구독 한도 안에서 처리돼요." : label}
+            {on ? `${who ? `${who} 계정으로 연결돼 있어요. ` : ""}이 PC의 Claude Code 로그인을 써요. 질문과 요약은 내 구독 한도 안에서 처리돼요.` : label}
           </p>
-          <button type="button" className="action" onClick={onLogin}>
-            {on ? "다른 계정으로 로그인" : "로그인"}
-          </button>
+          {switching ? (
+            <p className="line" style={{ margin: 0 }} role="status">
+              브라우저에서 다른 계정으로 로그인을 마치면 바뀌어요.
+            </p>
+          ) : null}
+          {on ? (
+            <div className="key-row">
+              <button type="button" className="action" onClick={onLogin} disabled={switching}>
+                다른 계정으로 로그인
+              </button>
+              <button type="button" className="action" onClick={() => setAskOut(true)}>
+                <Icon name="sign_out" size={16} />
+                로그아웃
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="action" onClick={onLogin}>
+              로그인
+            </button>
+          )}
+          {askOut && (
+            <div className="confirm-out" role="alertdialog" aria-label="로그아웃 확인">
+              <p className="line" style={{ margin: 0 }}>
+                이 PC의 Claude Code에서도 로그아웃돼요. 다시 쓰려면 로그인해야 해요. 로그아웃할까요?
+              </p>
+              <div className="key-row">
+                <button
+                  type="button"
+                  className="action danger"
+                  onClick={async () => {
+                    try {
+                      await props.onLogout();
+                      setOutMsg("");
+                    } catch (e) {
+                      setOutMsg((e as Error).message);
+                    }
+                    setAskOut(false);
+                  }}
+                >
+                  로그아웃
+                </button>
+                <button type="button" className="action" onClick={() => setAskOut(false)}>
+                  취소
+                </button>
+              </div>
+            </div>
+          )}
+          {outMsg && <p className="line" style={{ margin: 0 }}>{outMsg}</p>}
           <h3 style={{ marginTop: 4 }}>Semantic Scholar</h3>
           <p className="line" style={{ margin: 0 }}>
             인용한 논문의 정보를 찾을 때 써요. 키 없이도 되지만, 무료 API 키를 넣으면 기다리는 일이 줄어요.

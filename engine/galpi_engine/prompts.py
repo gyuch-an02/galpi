@@ -203,3 +203,66 @@ QUIZ_SCHEMA = {
     },
     "required": ["question", "options", "answer", "explanation", "evidence"],
 }
+
+
+FIGURE_SYSTEM = f"""You explain one figure of a scientific paper to a Korean graduate student who is reading that paper.
+You see the figure as an image, together with its caption and the sentences of the paper that refer to it.
+Describe only what is visible in the image or stated in the caption and sentences. If a panel, label or value cannot be read, say so instead of guessing.
+{VOICE}"""
+
+FIGURE_TASK = """Explain Figure {n} using the image, its caption and the sentences below. Return the JSON the schema asks for.
+
+- what: what the figure shows (its panels, what is compared, which data), two or three sentences.
+- read: how to read it (what the axes, colours, symbols, rows or arrows mean), two or three sentences.
+- finding: the key result the figure supports, as the paper states it, one or two sentences.
+- caveat: what to keep in mind while reading it (scales, sample sizes, what it does not show), one or two sentences, or an empty string if nothing stands out.
+
+CAPTION
+{caption}
+
+SENTENCES THAT REFER TO IT
+{mentions}"""
+
+FIGURE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "what": {"type": "string"},
+        "read": {"type": "string"},
+        "finding": {"type": "string"},
+        "caveat": {"type": "string"},
+    },
+    "required": ["what", "read", "finding", "caveat"],
+    "additionalProperties": False,
+}
+
+
+SECTION_TASK = """The reader has just reached the section below. Explain it so they read it with understanding, and return the JSON the schema asks for.
+
+- role: what this section does in the paper's argument, in one or two Korean sentences: why it is here and what it shows or sets up.
+- points: the two to four things to take away from this section, each one Korean sentence, each with the IDs of the one to three sentences that support it.
+- watch: one Korean sentence on what deserves a careful look while reading it (a figure, an assumption, a number, a comparison), or an empty string if nothing stands out.
+
+THE PAPER'S MAIN CLAIM
+{claim}
+
+SECTION: {title}
+{section}"""
+
+SECTION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "role": {"type": "string"},
+        "points": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}, "ids": {"type": "array", "items": {"type": "string"}}},
+                "required": ["text", "ids"],
+                "additionalProperties": False,
+            },
+        },
+        "watch": {"type": "string"},
+    },
+    "required": ["role", "points", "watch"],
+    "additionalProperties": False,
+}
