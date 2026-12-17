@@ -9,8 +9,9 @@ a = Analysis(
     ["run_engine.py"],
     pathex=["."],
     hiddenimports=hidden,
+    # cryptography stays: claude_agent_sdk imports it through mcp
     excludes=["tkinter", "matplotlib", "numpy", "scipy", "PIL", "IPython", "pytest", "lxml",
-              "fontTools", "uharfbuzz", "cryptography", "pymupdf.layout", "onnxruntime"],
+              "fontTools", "uharfbuzz", "pymupdf.layout", "onnxruntime"],
     noarchive=False,
 )
 def _keep(name):

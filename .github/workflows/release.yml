@@ -27,6 +27,8 @@ jobs:
           python -m pip install . pyinstaller
           python -m PyInstaller galpi-engine.spec --noconfirm --distpath dist --workpath build
           New-Item -ItemType Directory -Force ../app/src-tauri/binaries | Out-Null
+          ./dist/galpi-engine.exe --selftest
+          if ($LASTEXITCODE -ne 0) { throw "engine selftest failed" }
           Copy-Item dist/galpi-engine.exe ../app/src-tauri/binaries/galpi-engine-x86_64-pc-windows-msvc.exe
 
       - uses: actions/setup-node@v4

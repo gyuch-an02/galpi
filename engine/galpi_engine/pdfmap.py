@@ -29,6 +29,7 @@ class Word:
 @dataclass
 class Line:
     words: list[Word]
+    forced: bool = False  # starts or continues a title from the PDF's outline
 
     @property
     def text(self) -> str:
@@ -56,6 +57,7 @@ class Block:
     lines: list[Line]
     kind: str = "body"  # body | heading | title | front | caption | furniture | reference
     level: int = 0
+    forced: bool = False  # a heading the PDF's own outline names
 
     @property
     def words(self) -> list[Word]:
@@ -260,25 +262,59 @@ def _is_heading_line(ln: Line, body: float) -> bool:
     strong = ln.bold_ratio >= 0.8 or ln.size >= body + 0.8
     if not strong:
         return False
-    numbered = bool(NUMBERED.match(t))
+    num = re.match(r"^(\d+)", t)
+    numbered = bool(NUMBERED.match(t)) and not (num and int(num.group(1)) > 40)  # "893 genes" is not section 893
     stripped = re.sub(r"^(\d+(\.\d+)*|[A-Z](\.\d+)*|[IVX]+)\.?\s+", "", t)
-    named = bool(SECTION_NAMES.match(stripped))
+    letters = re.sub(r"^[^A-Za-z]+", "", stripped)
+    # a heading starts with a capital, holds no sentence break and does not stop on a comma or hyphen
+    if not letters or letters[0].islower() or re.search(r"[a-z]{2}[.;]\s+[A-Z]", stripped) or t.endswith((",", "-", "\u2010")):
+        return False
+    named = bool(SECTION_NAMES.match(stripped)) and len(stripped.split()) <= 5
     if END.search(t) and not (named and len(t) < 40):
         return False
     return numbered or named or ln.size >= body + 1.5
 
 
-def _split_headings(pages_blocks, body: float):
+def _outline_titles(doc) -> dict[int, list[str]]:
+    """Normalised titles from the PDF's own outline, by 0-based page."""
+    out: dict[int, list[str]] = defaultdict(list)
+    for lvl, title, page in doc.get_toc():
+        n = re.sub(r"[^a-z0-9]+", "", title.lower())
+        if lvl <= 4 and len(n) >= 3 and page >= 1:
+            out[page - 1].append(n)
+    return out
+
+
+def _split_headings(pages_blocks, body: float, outline: dict[int, list[str]] | None = None):
     """A heading often shares a block with the text around it. Split headings off wherever
-    they sit in the block, and split a run-in 'Abstract.' label from its paragraph."""
+    they sit in the block, and split a run-in 'Abstract.' label from its paragraph.
+    A line that starts a title from the PDF's own outline is a heading whatever it looks like."""
+    outline = outline or {}
     for pi, blocks in enumerate(pages_blocks):
+        titles = outline.get(pi, [])
         out = []
+        rest = ""  # what is left of an outline title that started on the previous line
         for b in blocks:
             if b.kind in ("furniture", "figure"):
                 out.append(b); continue
             segs: list[tuple[str, list[Line]]] = []
             for ln in b.lines:
-                is_h = _is_heading_line(ln, body)
+                n = re.sub(r"[^a-z0-9]+", "", ln.text.lower())
+                forced = False
+                if n and rest and rest.startswith(n):
+                    forced, rest = True, rest[len(n):]
+                elif len(n) >= 6:
+                    for t in titles:
+                        if t == n or (len(n) >= 12 and t.startswith(n)):
+                            forced, rest = True, t[len(n):]
+                            break
+                    else:
+                        rest = ""
+                else:
+                    rest = ""
+                if forced:
+                    ln.forced = True
+                is_h = forced or _is_heading_line(ln, body)
                 if is_h and segs and segs[-1][0] == "heading" and len(segs[-1][1]) < 3 and abs(ln.size - segs[-1][1][0].size) < 0.6:
                     segs[-1][1].append(ln)
                 elif is_h:
@@ -289,6 +325,7 @@ def _split_headings(pages_blocks, body: float):
                     segs.append(("body", [ln]))
             for kind, lines in segs:
                 nb = Block(b.page, _union([l.bbox for l in lines]), lines, kind if kind == "heading" else b.kind)
+                nb.forced = kind == "heading" and any(l.forced for l in lines)
                 if kind == "body":
                     first = lines[0].words[0]
                     if first.bold and RUNIN.match(first.text) and sum(len(l.words) for l in lines) > 3:
@@ -355,7 +392,7 @@ def _classify(pages_blocks, body: float):
     seen = Counter(b.text.strip().lower() for blocks in pages_blocks for b in blocks if b.kind == "heading")
     for blocks in pages_blocks:
         for b in blocks:
-            if b.kind != "heading":
+            if b.kind != "heading" or b.forced:
                 continue
             t = b.text.strip()
             size = max(ln.size for ln in b.lines)
@@ -468,7 +505,7 @@ def build_map(path: str) -> PaperMap:
         pages_blocks.append(_split_columns(blocks, page.rect.width))
     _mark_furniture(pages_blocks, sizes)
     body = _body_size(pages_blocks)
-    _split_headings(pages_blocks, body)
+    _split_headings(pages_blocks, body, _outline_titles(doc))
     _classify(pages_blocks, body)
     vocab = _vocab(pages_blocks)
 
@@ -618,6 +655,16 @@ def _refine_sections(doc, sentences: list[Sentence], sections: list[Section]) ->
             if numbered >= 3 and not is_numbered(sec) and not SECTION_NAMES.match(bare) and not APPENDIX_LIKE.match(bare) and not RUNIN.match(sec.title.strip()):
                 continue
             keep[sec.id] = sec.level
+    if keep:
+        base = min(keep.values())
+        keep = {k: v - base + 1 for k, v in keep.items()}
+    opening = None
+    first_kept = next((i for i, s in enumerate(sentences) if s.id in keep), None)
+    body_before = [s for s in sentences[: first_kept or 0] if s.kind == "body"]
+    if first_kept and len(body_before) >= 3:
+        # the paper opens with an abstract and introduction that carry no heading
+        opening = body_before[0].id
+        keep = {opening: 1, **keep}
     out: list[Section] = []
     current = None
     seen_section = False
@@ -628,7 +675,7 @@ def _refine_sections(doc, sentences: list[Sentence], sections: list[Section]) ->
             seen_section = True
             current = s.id
             old = by_id.get(s.id)
-            out.append(Section(s.id, s.text, keep[s.id], s.page, old.number if old else None))
+            out.append(Section(s.id, "초록과 서론" if s.id == opening else s.text, keep[s.id], s.page, old.number if old else None))
         s.section = current if seen_section else None
     return out
 

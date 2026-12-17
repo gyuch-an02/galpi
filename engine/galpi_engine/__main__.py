@@ -60,13 +60,30 @@ def setup_logging(data: Path):
     sys.excepthook = lambda t, v, tb: logging.getLogger("galpi").critical("uncaught", exc_info=(t, v, tb))
 
 
+def selftest():
+    """Fail loudly if the bundled engine is missing a module that a Claude call or a PDF needs."""
+    import pymupdf  # noqa: F401
+    from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ResultMessage, StreamEvent, query  # noqa: F401
+    from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport  # noqa: F401
+
+    from .brain import ClaudeBrain
+
+    brain = ClaudeBrain(Path(os.environ.get("TEMP", "/tmp")) / "galpi-selftest")
+    brain._options("x" * 3000, "sonnet", {"type": "object"})
+    print("selftest ok")
+
+
 def main():
     ap = argparse.ArgumentParser(prog="galpi-engine")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--data", type=Path, default=default_data_dir())
     ap.add_argument("--fake", action="store_true", help="answer with canned text instead of calling Claude")
     ap.add_argument("--token", default=None)
+    ap.add_argument("--selftest", action="store_true", help="import everything a Claude call needs, then exit")
     a = ap.parse_args()
+    if a.selftest:
+        selftest()
+        return
     setup_logging(a.data)
     from .brain import find_cli
 
