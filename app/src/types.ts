@@ -76,3 +76,16 @@ export interface RecentPaper {
   opened: number;
   analyzed: boolean;
 }
+
+export interface LibraryPaper {
+  sha: string;
+  path: string;
+  title: string;
+  added: number;
+  opened: number;
+  analyzed: boolean;
+  core_claim: string;
+  progress: number;
+  pages: number | null;
+  exists: boolean;
+}

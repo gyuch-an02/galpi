@@ -69,7 +69,8 @@ def selftest():
     from .brain import ClaudeBrain
 
     brain = ClaudeBrain(Path(os.environ.get("TEMP", "/tmp")) / "galpi-selftest")
-    brain._options("x" * 3000, "sonnet", {"type": "object"})
+    # the build machine has no Claude Code, so a stand-in path checks everything up to starting it
+    brain._options("x" * 3000, "sonnet", {"type": "object"}, cli=sys.executable)
     print("selftest ok")
 
 

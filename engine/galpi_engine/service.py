@@ -39,6 +39,7 @@ class Service:
             pm = build_map(str(p))
             m = pm.to_dict()
             self.store.put_map(sha, str(p), pm.title, m)
+            self.store.set_pages(sha, len(m["pages"]))
             row = self.store.get_paper(sha)
         self._maps[sha] = _from_dict(m)
         return {
@@ -65,7 +66,40 @@ class Service:
         return self._maps[sha]
 
     def set_reading(self, sha: str, sid: str):
-        self.store.set_reading(sha, sid)
+        pm = self._map(sha)
+        readable = [s.id for s in pm.sentences if s.kind in ("heading", "body", "caption")]
+        progress = (readable.index(sid) + 1) / len(readable) if sid in readable else None
+        self.store.set_reading(sha, sid, progress)
+
+    # library -------------------------------------------------------------------
+    def library(self) -> list[dict]:
+        rows = self.store.library()
+        for r in rows:
+            r["exists"] = Path(r["path"]).exists()
+        return rows
+
+    def add_papers(self, paths: list[str]) -> dict:
+        added, failed = [], []
+        for path in paths:
+            try:
+                opened = self.open_paper(path)
+                added.append(opened["sha"])
+            except Exception as e:  # noqa: BLE001  one bad file does not stop the rest
+                failed.append({"path": path, "error": f"{type(e).__name__}: {e}"[:200]})
+        return {"added": added, "failed": failed}
+
+    def remove_paper(self, sha: str):
+        self.store.delete_paper(sha)
+        self._maps.pop(sha, None)
+
+    def relocate(self, sha: str, path: str) -> dict:
+        p = Path(path)
+        if not p.exists():
+            raise FileNotFoundError(path)
+        if sha256_file(str(p)) != sha:
+            raise ValueError("고른 파일이 이 논문과 다른 파일이에요. 같은 PDF를 골라 주세요.")
+        self.store.set_path(sha, str(p))
+        return {"ok": True}
 
     # analysis -----------------------------------------------------------------
     async def analyze(self, sha: str, force: bool = False, model: str = DEFAULT_MODEL) -> dict:

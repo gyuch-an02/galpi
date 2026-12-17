@@ -1,5 +1,5 @@
 // Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, OpenedPaper, RecentPaper, Scope } from "./types";
+import type { Analysis, AuthStatus, LibraryPaper, OpenedPaper, RecentPaper, Scope } from "./types";
 
 export interface EngineInfo {
   port: number;
@@ -74,6 +74,10 @@ export const api = {
   debugLog: () => call<{ log: string }>("GET", "/debug/log"),
   login: () => call<{ started: boolean }>("POST", "/auth/login"),
   recent: () => call<{ papers: RecentPaper[] }>("GET", "/papers/recent"),
+  library: () => call<{ papers: LibraryPaper[] }>("GET", "/library"),
+  addPapers: (paths: string[]) => call<{ added: string[]; failed: { path: string; error: string }[] }>("POST", "/library/add", { paths }),
+  removePaper: (sha: string) => call("DELETE", `/library/${sha}`),
+  relocate: (sha: string, path: string) => call("PUT", `/library/${sha}/path`, { path }),
   open: (path: string) => call<OpenedPaper>("POST", "/papers/open", { path }),
   analyze: (sha: string, force = false) => call<Analysis>("POST", `/papers/${sha}/analyze`, { force }),
   reading: (sha: string, sid: string) => call("PUT", `/papers/${sha}/reading`, { sid }),

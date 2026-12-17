@@ -46,6 +46,10 @@ class Store:
         self._lock = threading.Lock()
         self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(papers)")}
+        for col, typ in (("progress", "REAL"), ("pages", "INTEGER")):
+            if col not in cols:
+                self.db.execute(f"ALTER TABLE papers ADD COLUMN {col} {typ}")
         self.db.commit()
 
     # papers -------------------------------------------------------------
@@ -81,9 +85,46 @@ class Store:
             self.db.execute("UPDATE papers SET analysis_json=? WHERE sha=?", (json.dumps(analysis, ensure_ascii=False), sha))
             self.db.commit()
 
-    def set_reading(self, sha: str, sid: str):
+    def set_reading(self, sha: str, sid: str, progress: float | None = None):
         with self._lock:
-            self.db.execute("UPDATE papers SET reading_sid=? WHERE sha=?", (sid, sha))
+            self.db.execute(
+                "UPDATE papers SET reading_sid=?, progress=MAX(COALESCE(progress, 0), COALESCE(?, 0)) WHERE sha=?",
+                (sid, progress, sha),
+            )
+            self.db.commit()
+
+    def set_pages(self, sha: str, pages: int):
+        with self._lock:
+            self.db.execute("UPDATE papers SET pages=? WHERE sha=?", (pages, sha))
+            self.db.commit()
+
+    def set_path(self, sha: str, path: str):
+        with self._lock:
+            self.db.execute("UPDATE papers SET path=? WHERE sha=?", (path, sha))
+            self.db.commit()
+
+    def library(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT sha, path, title, added, opened, analysis_json, progress, pages FROM papers ORDER BY opened DESC"
+        ).fetchall()
+        out = []
+        for sha, path, title, added, opened, analysis, progress, pages in rows:
+            claim = ""
+            if analysis:
+                try:
+                    claim = json.loads(analysis).get("core_claim", "")
+                except ValueError:
+                    pass
+            out.append(dict(sha=sha, path=path, title=title, added=added, opened=opened, analyzed=bool(analysis),
+                            core_claim=claim, progress=progress or 0.0, pages=pages))
+        return out
+
+    def delete_paper(self, sha: str):
+        """Forget a paper: its map, summary, conversation and cached answers. The PDF file is not touched."""
+        with self._lock:
+            self.db.execute("DELETE FROM papers WHERE sha=?", (sha,))
+            self.db.execute("DELETE FROM messages WHERE sha=?", (sha,))
+            self.db.execute("DELETE FROM cache WHERE key LIKE ?", (f"%:{sha[:16]}:%",))
             self.db.commit()
 
     def recent(self, limit: int = 20) -> list[dict]:

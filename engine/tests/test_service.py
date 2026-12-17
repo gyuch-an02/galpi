@@ -77,3 +77,25 @@ async def test_http_api_needs_token(service):
         assert events[-1]["type"] == "done"
         r = await client.post("/papers/open", json={"path": "/nope.pdf"}, headers=h)
         assert r.status == 404
+
+
+def test_library_add_remove_relocate(service, tmp_path):
+    res = service.add_papers([str(FIX), str(tmp_path / "missing.pdf")])
+    assert len(res["added"]) == 1 and len(res["failed"]) == 1
+    sha = res["added"][0]
+    rows = service.library()
+    assert rows[0]["sha"] == sha and rows[0]["exists"] and rows[0]["pages"] == 2 and rows[0]["progress"] == 0
+    pm = service._map(sha)
+    last = [s.id for s in pm.sentences if s.kind == "body"][-1]
+    service.set_reading(sha, last)
+    assert service.library()[0]["progress"] > 0.9
+    moved = tmp_path / "moved.pdf"
+    moved.write_bytes(FIX.read_bytes())
+    assert service.relocate(sha, str(moved))["ok"] and service.paper_path(sha) == str(moved)
+    with pytest.raises(ValueError):
+        other = tmp_path / "other.pdf"
+        other.write_bytes(b"%PDF-1.4 not the same")
+        service.relocate(sha, str(other))
+    service.store.add_message(sha, "user", "q")
+    service.remove_paper(sha)
+    assert service.library() == [] and service.store.messages(sha) == []

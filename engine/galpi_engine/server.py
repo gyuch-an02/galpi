@@ -101,6 +101,22 @@ def make_app(service, token: str | None = None) -> web.Application:
     async def recent(_):
         return web.json_response({"papers": service.store.recent()})
 
+    async def library(_):
+        return web.json_response({"papers": service.library()})
+
+    async def library_add(request):
+        body = await request.json()
+        res = await asyncio.get_running_loop().run_in_executor(None, service.add_papers, list(body.get("paths", [])))
+        return web.json_response(res)
+
+    async def library_remove(request):
+        service.remove_paper(request.match_info["sha"])
+        return web.json_response({"ok": True})
+
+    async def library_relocate(request):
+        body = await request.json()
+        return web.json_response(service.relocate(request.match_info["sha"], body["path"]))
+
     async def paper_file(request):
         path = Path(service.paper_path(request.match_info["sha"]))
         return web.FileResponse(path, headers={"Content-Type": "application/pdf", "Cache-Control": "no-store"})
@@ -157,6 +173,10 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_post("/auth/login", auth_login)
     r.add_post("/papers/open", open_paper)
     r.add_get("/papers/recent", recent)
+    r.add_get("/library", library)
+    r.add_post("/library/add", library_add)
+    r.add_delete("/library/{sha}", library_remove)
+    r.add_put("/library/{sha}/path", library_relocate)
     r.add_get("/papers/{sha}/file", paper_file)
     r.add_post("/papers/{sha}/analyze", analyze)
     r.add_put("/papers/{sha}/reading", reading)

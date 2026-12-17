@@ -348,6 +348,7 @@ input::placeholder {
 }
 .body.no-side {
   padding-left: 8px;
+  position: relative;
 }
 
 /* ---------- sidebar ---------- */
@@ -1537,8 +1538,8 @@ input::placeholder {
 }
 .welcome-foot {
   position: absolute;
-  left: 12px;
-  bottom: 12px;
+  left: 22px;
+  bottom: 18px;
   width: 236px;
 }
 .recent h2 {
@@ -1579,4 +1580,233 @@ input::placeholder {
   color: var(--warn);
   font-size: 14px;
   margin: 0;
+}
+
+/* ---------- library ---------- */
+
+.library {
+  flex: 1;
+  min-width: 0;
+  border-radius: 14px;
+  background: var(--desk);
+  box-shadow: inset 0 0 0 1px var(--card-edge);
+  overflow-y: auto;
+  position: relative;
+}
+.library.drop {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.lib-inner {
+  width: 880px;
+  max-width: calc(100% - 48px);
+  margin: 0 auto;
+  padding: 36px 0 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.lib-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+.lib-head h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.lib-count {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--ink2);
+}
+.lib-head .primary {
+  align-self: auto;
+}
+.lib-message {
+  margin: 0;
+  font-size: 14px;
+  color: var(--accent-ink);
+}
+.lib-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lib-search {
+  flex: 1;
+  max-width: 420px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-edge);
+  color: var(--ink3);
+}
+.lib-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+}
+.lib-tools .seg {
+  flex: none;
+}
+.lib-tools .seg button {
+  flex: none;
+  white-space: nowrap;
+}
+.lib-empty {
+  margin: 0;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-edge);
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--ink2);
+}
+.lib-empty p {
+  margin: 0;
+}
+.lib-empty p + p {
+  margin-top: 8px;
+}
+.lib-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lib-row {
+  position: relative;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 1px 2px rgba(var(--shadow-rgb), 0.04);
+}
+.lib-row:hover {
+  box-shadow: 0 0 0 1px var(--composer-edge), 0 2px 8px rgba(var(--shadow-rgb), 0.06);
+}
+.lib-open {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 14px 56px 14px 18px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  text-align: left;
+}
+.lib-open .t {
+  font-size: 15.5px;
+  line-height: 23px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.lib-open .claim {
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--ink2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.lib-open .meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--ink2);
+}
+.lib-open .meta .item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lib-open .meta .open {
+  color: var(--accent-ink);
+  font-weight: 550;
+}
+.lib-open .meta .missing {
+  color: var(--warn);
+}
+.progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.progress .bar {
+  width: 64px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--desk);
+  overflow: hidden;
+}
+.progress .bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+}
+.lib-actions {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+.menu.lib-menu {
+  top: 36px;
+  right: 0;
+}
+.lib-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 12px 12px;
+  padding: 10px 10px 10px 14px;
+  border-radius: 11px;
+  background: var(--fill2);
+}
+.lib-confirm p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+}
+.lib-confirm div {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+.danger {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--warn);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.tab.lib {
+  gap: 7px;
+  padding: 0 12px 0 10px;
+  flex: none;
 }

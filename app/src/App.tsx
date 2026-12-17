@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, connect, isTauri } from "./engine";
-import type { AuthStatus, OpenedPaper, RecentPaper } from "./types";
+import type { AuthStatus, LibraryPaper, OpenedPaper } from "./types";
 import { TitleBar } from "./components/TitleBar";
 import { SideFooter, type ThemePref } from "./components/Sidebar";
 import { PaperView } from "./PaperView";
+import { Library } from "./components/Library";
 import { checkForUpdate, type UpdateInfo } from "./lib/updater";
 import { Icon } from "./ui";
 
@@ -30,13 +31,14 @@ function useTheme(): [ThemePref, (t: ThemePref) => void] {
   ];
 }
 
-async function pickPdf(): Promise<string | null> {
+async function pickPdfs(multiple: boolean): Promise<string[]> {
   if (isTauri()) {
     const { open } = await import("@tauri-apps/plugin-dialog");
-    const r = await open({ multiple: false, directory: false, filters: [{ name: "PDF", extensions: ["pdf"] }] });
-    return typeof r === "string" ? r : null;
+    const r = await open({ multiple, directory: false, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+    return r === null ? [] : Array.isArray(r) ? r : [r];
   }
-  return window.prompt("열 PDF의 경로");
+  const p = window.prompt("PDF 경로 (여러 개면 줄바꿈 없이 | 로 나눠 주세요)");
+  return p ? p.split("|").map((x) => x.trim()).filter(Boolean) : [];
 }
 
 export default function App() {
@@ -47,9 +49,9 @@ export default function App() {
   const [waitingLogin, setWaitingLogin] = useState(false);
   const [tabs, setTabs] = useState<OpenedPaper[]>([]);
   const [active, setActive] = useState<string | null>(null);
-  const [recent, setRecent] = useState<RecentPaper[]>([]);
-  const [openError, setOpenError] = useState<string | null>(null);
-  const [opening, setOpening] = useState(false);
+  const [library, setLibrary] = useState<LibraryPaper[] | null>(null);
+  const [libMessage, setLibMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [version, setVersion] = useState("dev");
   const [dragging, setDragging] = useState(false);
@@ -64,21 +66,55 @@ export default function App() {
     }
   }, []);
 
+  const refreshLibrary = useCallback(() => {
+    api
+      .library()
+      .then((r) => setLibrary(r.papers))
+      .catch(() => {});
+  }, []);
+
   const openPath = useCallback(async (path: string) => {
-    setOpening(true);
-    setOpenError(null);
+    setBusy("여는 중이에요");
+    setLibMessage(null);
     try {
       const p = await api.open(path);
       setTabs((t) => (t.some((x) => x.sha === p.sha) ? t.map((x) => (x.sha === p.sha ? p : x)) : [...t, p]));
       setActive(p.sha);
       return p;
     } catch (e) {
-      setOpenError((e as Error).message);
+      setLibMessage((e as Error).message);
+      setActive(null);
       return null;
     } finally {
-      setOpening(false);
+      setBusy(null);
     }
   }, []);
+
+  /** Add PDFs to the library without opening them; open the paper right away when there is only one. */
+  const addPaths = useCallback(
+    async (paths: string[], openSingle: boolean) => {
+      const pdfs = paths.filter((p) => p.toLowerCase().endsWith(".pdf"));
+      if (!pdfs.length) return;
+      if (pdfs.length === 1 && openSingle) {
+        await openPath(pdfs[0]);
+        refreshLibrary();
+        return;
+      }
+      setBusy(`${pdfs.length}편 추가하는 중이에요`);
+      setLibMessage(null);
+      try {
+        const r = await api.addPapers(pdfs);
+        const fail = r.failed.length ? ` ${r.failed.length}편은 열 수 없었어요: ${r.failed.map((f) => f.path.split(/[\\/]/).pop()).join(", ")}` : "";
+        setLibMessage(`${r.added.length}편을 라이브러리에 추가했어요.${fail}`);
+      } catch (e) {
+        setLibMessage((e as Error).message);
+      } finally {
+        setBusy(null);
+        refreshLibrary();
+      }
+    },
+    [openPath, refreshLibrary],
+  );
 
   // start: engine, account, the papers that were open last time
   useEffect(() => {
@@ -91,7 +127,7 @@ export default function App() {
         return;
       }
       refreshAuth();
-      api.recent().then((r) => setRecent(r.papers)).catch(() => {});
+      refreshLibrary();
       const q = new URLSearchParams(location.search).get("open");
       let saved: { paths: string[]; active: string | null } = { paths: [], active: null };
       try {
@@ -115,7 +151,12 @@ export default function App() {
         setTimeout(async () => setUpdate(await checkForUpdate()), 4000);
       }
     })();
-  }, [refreshAuth]);
+  }, [refreshAuth, refreshLibrary]);
+
+  // the library is fresh whenever it is shown
+  useEffect(() => {
+    if (connected && active === null) refreshLibrary();
+  }, [connected, active, refreshLibrary]);
 
   // remember open tabs
   useEffect(() => {
@@ -145,12 +186,15 @@ export default function App() {
         else if (e.payload.type === "leave") setDragging(false);
         else if (e.payload.type === "drop") {
           setDragging(false);
-          e.payload.paths.filter((p) => p.toLowerCase().endsWith(".pdf")).forEach((p) => openPath(p));
+          // on the library, dropped PDFs are added; on a paper, one dropped PDF opens in a new tab
+          addPaths(e.payload.paths, activeRef.current !== null);
         }
       });
     })();
     return () => un?.();
-  }, [openPath]);
+  }, [addPaths]);
+  const activeRef = useRef(active);
+  activeRef.current = active;
 
   const login = async () => {
     try {
@@ -161,12 +205,39 @@ export default function App() {
     }
   };
 
-  const openDialog = async () => {
-    const path = await pickPdf();
-    if (path) {
-      const p = await openPath(path);
-      if (p) api.recent().then((r) => setRecent(r.papers)).catch(() => {});
+  const addDialog = async () => {
+    const paths = await pickPdfs(true);
+    if (paths.length) addPaths(paths, active !== null);
+  };
+
+  const removePaper = async (p: LibraryPaper) => {
+    if (tabs.some((t) => t.sha === p.sha)) closeTab(p.sha);
+    try {
+      await api.removePaper(p.sha);
+      localStorage.removeItem(`galpi:marks:${p.sha}`);
+      setLibMessage(`‘${p.title || "제목 없는 논문"}’을 라이브러리에서 뺐어요.`);
+    } catch (e) {
+      setLibMessage((e as Error).message);
     }
+    refreshLibrary();
+  };
+
+  const relocate = async (p: LibraryPaper) => {
+    const [path] = await pickPdfs(false);
+    if (!path) return;
+    try {
+      await api.relocate(p.sha, path);
+      setLibMessage("파일 위치를 고쳤어요.");
+    } catch (e) {
+      setLibMessage((e as Error).message);
+    }
+    refreshLibrary();
+  };
+
+  const reveal = async (p: LibraryPaper) => {
+    if (!isTauri()) return;
+    const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
+    await revealItemInDir(p.path).catch((e) => setLibMessage(String(e)));
   };
 
   const closeTab = (sha: string) => {
@@ -176,7 +247,6 @@ export default function App() {
       if (active === sha) setActive(next[Math.min(i, next.length - 1)]?.sha ?? null);
       return next;
     });
-    api.recent().then((r) => setRecent(r.papers)).catch(() => {});
   };
 
   const selectTab = async (sha: string) => {
@@ -209,117 +279,81 @@ export default function App() {
     />
   );
 
+  const notices = (
+    <>
+      {engineError && (
+        <div className="notice" role="alert">
+          <h2>갈피 엔진이 시작되지 않았어요</h2>
+          <p>{engineError}</p>
+          <p>앱을 닫았다가 다시 열어 보세요. 그래도 안 되면 백신 프로그램이 galpi-engine.exe를 막고 있지 않은지 확인해 주세요.</p>
+        </div>
+      )}
+      {connected && auth?.reason === "npm_only" && (
+        <div className="notice">
+          <h2>Claude Code를 네이티브 버전으로 설치해 주세요</h2>
+          <p>이 PC에는 npm으로 설치한 Claude Code(claude.cmd)만 있어요. Windows에서는 보안 문제로 갈피가 이 방식의 Claude Code를 실행할 수 없어요.</p>
+          <p>
+            Windows PowerShell에서 <code>irm https://claude.ai/install.ps1 | iex</code> 를 실행해 네이티브 버전을 설치한 뒤 갈피를 다시 열어 주세요.
+          </p>
+        </div>
+      )}
+      {connected && auth?.reason === "missing_cli" && (
+        <div className="notice">
+          <h2>Claude Code가 필요해요</h2>
+          <p>갈피는 이 PC에 설치된 Claude Code의 로그인으로 내 Claude 구독을 써요. Claude Code를 설치한 뒤 갈피를 다시 열어 주세요.</p>
+          <p>
+            Windows PowerShell에서 <code>irm https://claude.ai/install.ps1 | iex</code> 를 실행하면 설치돼요.
+          </p>
+        </div>
+      )}
+      {connected && auth && !auth.loggedIn && auth.reason !== "missing_cli" && auth.reason !== "npm_only" && (
+        <div className="notice">
+          <h2>Claude 계정으로 로그인해 주세요</h2>
+          <p>
+            {waitingLogin
+              ? "열린 창에서 로그인을 마치면 여기가 저절로 바뀌어요."
+              : "로그인은 Anthropic의 로그인 창에서 해요. 갈피는 비밀번호나 토큰을 받지도, 저장하지도 않아요."}
+          </p>
+          <button type="button" className="primary" onClick={login} disabled={waitingLogin}>
+            <Icon name="person" size={18} />
+            {waitingLogin ? "로그인 기다리는 중" : "Claude로 로그인"}
+          </button>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="app">
-      <TitleBar tabs={tabs.map((t) => ({ sha: t.sha, title: t.map.title || "제목 없는 논문" }))} active={active} onSelect={selectTab} onClose={closeTab} onOpen={openDialog} />
+      <TitleBar
+        tabs={tabs.map((t) => ({ sha: t.sha, title: t.map.title || "제목 없는 논문" }))}
+        active={active}
+        onSelect={selectTab}
+        onClose={closeTab}
+        onOpen={addDialog}
+        onLibrary={() => setActive(null)}
+      />
       {current ? (
         <PaperView key={current.sha + ":" + (current.reading ?? "")} opened={current} loggedIn={loggedIn} onAuthProblem={refreshAuth} footer={footer} />
       ) : (
         <div className="body no-side">
-          <Welcome
-            engineError={engineError}
-            connected={connected}
-            auth={auth}
-            waitingLogin={waitingLogin}
-            onLogin={login}
-            onOpen={openDialog}
-            opening={opening}
-            openError={openError}
-            recent={recent}
-            onRecent={(r) => openPath(r.path)}
+          <Library
+            papers={library}
+            openShas={tabs.map((t) => t.sha)}
+            busy={busy}
+            message={libMessage}
+            notices={notices}
+            canAdd={connected}
             dragging={dragging}
-            theme={theme}
-            footer={footer}
+            onAdd={addDialog}
+            onOpen={(p) => openPath(p.path).then(() => refreshLibrary())}
+            onRemove={removePaper}
+            onRelocate={relocate}
+            onReveal={reveal}
           />
+          {connected && <div className="welcome-foot side-foot">{footer}</div>}
         </div>
       )}
     </div>
-  );
-}
-
-function Welcome(props: {
-  engineError: string | null;
-  connected: boolean;
-  auth: AuthStatus | null;
-  waitingLogin: boolean;
-  onLogin: () => void;
-  onOpen: () => void;
-  opening: boolean;
-  openError: string | null;
-  recent: RecentPaper[];
-  onRecent: (r: RecentPaper) => void;
-  dragging: boolean;
-  theme: ThemePref;
-  footer: React.ReactNode;
-}) {
-  const { auth } = props;
-  return (
-    <main className={`welcome ${props.dragging ? "drop" : ""}`} aria-label="시작">
-      <div className="inner">
-        <h1>논문을 열어 주세요</h1>
-        <p className="lead">
-          PDF를 열면 갈피가 중요한 문장에 색을 칠하고, 요약과 먼저 생각해볼 질문을 만들어 둬요. 원문은 그대로 두고, 그 위에서 읽으면서 물어보면 돼요.
-        </p>
-        {props.engineError && (
-          <div className="notice" role="alert">
-            <h2>갈피 엔진이 시작되지 않았어요</h2>
-            <p>{props.engineError}</p>
-            <p>앱을 닫았다가 다시 열어 보세요. 그래도 안 되면 백신 프로그램이 galpi-engine.exe를 막고 있지 않은지 확인해 주세요.</p>
-          </div>
-        )}
-        {props.connected && auth?.reason === "npm_only" && (
-          <div className="notice">
-            <h2>Claude Code를 네이티브 버전으로 설치해 주세요</h2>
-            <p>이 PC에는 npm으로 설치한 Claude Code(claude.cmd)만 있어요. Windows에서는 보안 문제로 갈피가 이 방식의 Claude Code를 실행할 수 없어요.</p>
-            <p>
-              Windows PowerShell에서 <code>irm https://claude.ai/install.ps1 | iex</code> 를 실행해 네이티브 버전을 설치한 뒤 갈피를 다시 열어 주세요.
-            </p>
-          </div>
-        )}
-        {props.connected && auth?.reason === "missing_cli" && (
-          <div className="notice">
-            <h2>Claude Code가 필요해요</h2>
-            <p>갈피는 이 PC에 설치된 Claude Code의 로그인으로 내 Claude 구독을 써요. Claude Code를 설치한 뒤 갈피를 다시 열어 주세요.</p>
-            <p>
-              Windows PowerShell에서 <code>irm https://claude.ai/install.ps1 | iex</code> 를 실행하면 설치돼요.
-            </p>
-          </div>
-        )}
-        {props.connected && auth && !auth.loggedIn && auth.reason !== "missing_cli" && auth.reason !== "npm_only" && (
-          <div className="notice">
-            <h2>Claude 계정으로 로그인해 주세요</h2>
-            <p>
-              {props.waitingLogin
-                ? "열린 창에서 로그인을 마치면 여기가 저절로 바뀌어요."
-                : "로그인은 Anthropic의 로그인 창에서 해요. 갈피는 비밀번호나 토큰을 받지도, 저장하지도 않아요."}
-            </p>
-            <button type="button" className="primary" onClick={props.onLogin} disabled={props.waitingLogin}>
-              <Icon name="person" size={18} />
-              {props.waitingLogin ? "로그인 기다리는 중" : "Claude로 로그인"}
-            </button>
-          </div>
-        )}
-        <button type="button" className="primary" onClick={props.onOpen} disabled={!props.connected || props.opening}>
-          <Icon name="folder_open" size={18} />
-          {props.opening ? "여는 중이에요" : "PDF 열기"}
-        </button>
-        <p className="muted" style={{ marginTop: -8 }}>
-          PDF 파일을 이 창으로 끌어 놓아도 열려요.
-        </p>
-        {props.openError && <p className="error-line">{props.openError}</p>}
-        {props.recent.length > 0 && (
-          <section className="recent" aria-label="최근에 연 논문">
-            <h2>최근에 연 논문</h2>
-            {props.recent.slice(0, 8).map((r) => (
-              <button key={r.sha} type="button" onClick={() => props.onRecent(r)}>
-                <span className="t">{r.title || r.path.split(/[\\/]/).pop()}</span>
-                <span className="p">{r.path}</span>
-              </button>
-            ))}
-          </section>
-        )}
-      </div>
-      {props.connected && <div className="welcome-foot side-foot">{props.footer}</div>}
-    </main>
   );
 }

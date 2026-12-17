@@ -18,6 +18,7 @@ export function TitleBar(props: {
   onSelect: (sha: string) => void;
   onClose: (sha: string) => void;
   onOpen: () => void;
+  onLibrary: () => void;
 }) {
   const { tabs, active, onSelect, onClose, onOpen } = props;
   return (
@@ -26,6 +27,17 @@ export function TitleBar(props: {
         <Wordmark height={32} />
       </div>
       <div className="tabs" role="tablist" aria-label="열린 논문" data-tauri-drag-region>
+        <div
+          role="tab"
+          tabIndex={0}
+          aria-selected={active === null}
+          className="tab lib"
+          onClick={props.onLibrary}
+          onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && props.onLibrary()}
+        >
+          <Icon name="library" size={16} />
+          <span className="label">라이브러리</span>
+        </div>
         {tabs.map((t) => (
           <div
             key={t.sha}
@@ -53,7 +65,7 @@ export function TitleBar(props: {
             </button>
           </div>
         ))}
-        <IconButton icon="add" label="논문 열기" iconSize={16} style={{ width: 30, height: 30 }} onClick={onOpen} />
+        <IconButton icon="add" label="PDF 추가" iconSize={16} style={{ width: 30, height: 30 }} onClick={onOpen} />
       </div>
       <div className="winctl">
         <button type="button" aria-label="최소화" onClick={() => win("minimize")}>

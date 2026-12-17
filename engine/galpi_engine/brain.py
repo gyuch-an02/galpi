@@ -116,10 +116,10 @@ class ClaudeBrain:
         return {"started": True}
 
     # calls --------------------------------------------------------------------
-    def _options(self, system: str, model: str, schema: dict | None = None, stream: bool = False):
+    def _options(self, system: str, model: str, schema: dict | None = None, stream: bool = False, cli: str | None = None):
         from claude_agent_sdk import ClaudeAgentOptions
 
-        cli = find_cli()
+        cli = cli or find_cli()
         if not cli:
             raise BrainError("Claude Code가 설치되어 있지 않아요.", "missing_cli")
         system_prompt: object = system
