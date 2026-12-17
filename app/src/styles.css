@@ -343,8 +343,42 @@ input::placeholder {
   flex: 1;
   min-height: 0;
   display: flex;
-  gap: 8px;
   padding: 0 8px 8px 0;
+}
+
+/* the 8px between panels is also the handle that resizes them */
+.resizer {
+  flex: none;
+  width: 8px;
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+.resizer::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 120ms ease 120ms;
+}
+.resizer:hover::after {
+  opacity: 0.45;
+}
+.resizer:focus-visible::after,
+.resizer.dragging::after {
+  opacity: 1;
+  transition-delay: 0s;
+}
+.resizing,
+.resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 .body.no-side {
   padding-left: 8px;
@@ -354,8 +388,9 @@ input::placeholder {
 /* ---------- sidebar ---------- */
 
 .sidebar {
-  width: 256px;
-  flex: none;
+  width: var(--side-w, 256px);
+  flex: 0 1 auto;
+  min-width: 200px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -572,11 +607,21 @@ input::placeholder {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   font-size: 13px;
   color: var(--ink2);
   border: 0;
   background: transparent;
   padding: 0;
+}
+.status .label {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.status .dot {
+  flex: none;
 }
 .status .dot {
   width: 7px;
@@ -669,7 +714,8 @@ input::placeholder {
 .desk {
   position: relative;
   flex: 1;
-  min-width: 0;
+  min-width: 360px;
+  container: desk / inline-size;
   border-radius: 14px;
   background: var(--desk);
   overflow: hidden;
@@ -837,6 +883,26 @@ input::placeholder {
 }
 .dtool .ibtn {
   color: var(--ink);
+}
+/* a narrow desk keeps every tool: the toggles drop their words, then the page count goes */
+@container desk (max-width: 620px) {
+  .dtool .tlabel,
+  .dtool .caret {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .dtool .tog {
+    padding: 0 9px;
+  }
+}
+@container desk (max-width: 450px) {
+  .dtool .pageno {
+    display: none;
+  }
 }
 .dtool .sep {
   width: 1px;
@@ -1078,7 +1144,7 @@ input::placeholder {
   right: 14px;
   top: 68px;
   bottom: 14px;
-  width: 360px;
+  width: min(360px, calc(100% - 28px));
   display: flex;
   flex-direction: column;
   border-radius: 16px;
@@ -1137,8 +1203,9 @@ input::placeholder {
 /* ---------- assistant ---------- */
 
 .assistant {
-  width: 392px;
-  flex: none;
+  width: var(--asst-w, 392px);
+  flex: 0 1 auto;
+  min-width: 320px;
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1225,7 +1292,7 @@ input::placeholder {
 }
 .bubble {
   align-self: flex-end;
-  max-width: 290px;
+  max-width: 78%;
   padding: 10px 15px;
   border-radius: 18px 18px 6px 18px;
   background: var(--bubble);

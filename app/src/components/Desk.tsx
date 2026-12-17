@@ -638,8 +638,8 @@ export function Desk(props: {
           {Math.round(s * 100)}%
         </button>
         <IconButton icon="zoom_in" label="확대" onClick={() => zoomTo(s + 0.1)} />
-        <span className="sep" aria-hidden="true" />
-        <span className="num" style={{ minWidth: 52 }} aria-label={`${pages.length}쪽 중 ${pageNo + 1}쪽`}>
+        <span className="sep pageno" aria-hidden="true" />
+        <span className="num pageno" style={{ minWidth: 52 }} aria-label={`${pages.length}쪽 중 ${pageNo + 1}쪽`}>
           {pageNo + 1} / {pages.length}
         </span>
         <span className="sep" aria-hidden="true" />
@@ -678,9 +678,9 @@ export function Desk(props: {
         ) : (
           <>
             <div style={{ position: "relative" }}>
-              <button type="button" className="tog" aria-pressed={hlAll} aria-expanded={hlMenu} onClick={() => setHlMenu((v) => !v)}>
+              <button type="button" className="tog" title="하이라이트" aria-pressed={hlAll} aria-expanded={hlMenu} onClick={() => setHlMenu((v) => !v)}>
                 <Icon name="highlight" size={18} />
-                하이라이트
+                <span className="tlabel">하이라이트</span>
                 <span className="caret">
                   <Icon name="chevron_down" size={12} />
                 </span>
@@ -715,9 +715,9 @@ export function Desk(props: {
               </Menu>
             </div>
             <div style={{ position: "relative" }}>
-              <button type="button" className="tog" aria-pressed={!!tr} aria-expanded={trMenu} onClick={() => setTrMenu((v) => !v)}>
+              <button type="button" className="tog" title="번역" aria-pressed={!!tr} aria-expanded={trMenu} onClick={() => setTrMenu((v) => !v)}>
                 <Icon name="translate" size={18} />
-                번역
+                <span className="tlabel">번역</span>
               </button>
               <Menu open={trMenu} onClose={() => setTrMenu(false)} label="번역" className="below">
                 {sel.length > 0 && (
@@ -752,9 +752,9 @@ export function Desk(props: {
                 )}
               </Menu>
             </div>
-            <button type="button" className="tog" aria-pressed={focus} disabled={!currentSection} onClick={() => setFocus((v) => !v)}>
+            <button type="button" className="tog" title="집중" aria-pressed={focus} disabled={!currentSection} onClick={() => setFocus((v) => !v)}>
               <Icon name="eye_tracking" size={18} />
-              집중
+              <span className="tlabel">집중</span>
             </button>
             <span className="sep" aria-hidden="true" />
             <IconButton icon="search" label="찾기" onClick={() => setFinding(true)} />

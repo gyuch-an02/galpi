@@ -220,7 +220,9 @@ export function SideFooter(props: {
       <div className="status-row">
         <button type="button" className={`status ${on ? "" : "off"}`} onClick={() => !on && onLogin()} disabled={on} style={{ cursor: on ? "default" : "pointer" }}>
           <span className="dot" aria-hidden="true" />
-          {label}
+          <span className="label" title={label}>
+            {label}
+          </span>
         </button>
         <IconButton icon="settings" label="설정" size="sm" style={{ color: "var(--ink3)" }} aria-expanded={open} onClick={() => setOpen((v) => !v)} />
       </div>

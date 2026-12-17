@@ -103,3 +103,78 @@ export function GMark({ size = 16, title }: { size?: number; title?: string }) {
     </svg>
   );
 }
+
+/**
+ * A drag handle on the edge of a side panel. It changes a CSS width variable on `host` while dragging
+ * (so the paper does not re-render on every move) and reports the final width once, on release.
+ * The panel grows toward the desk: `grow` is +1 for a panel on the left, -1 for one on the right.
+ */
+export function Resizer(props: {
+  label: string;
+  host: () => HTMLElement | null;
+  cssVar: string;
+  width: number;
+  min: number;
+  max: (host: HTMLElement) => number;
+  grow: 1 | -1;
+  fallback: number;
+  onCommit: (w: number) => void;
+}) {
+  const { label, host, cssVar, width, min, max, grow, fallback, onCommit } = props;
+  const drag = useRef<{ x: number; w: number; hi: number; last: number } | null>(null);
+  const clamp = (w: number, hi: number) => Math.round(Math.max(min, Math.min(hi, w)));
+  const limit = () => {
+    const h = host();
+    return h ? Math.max(min, max(h)) : width;
+  };
+  return (
+    <div
+      className="resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuenow={width}
+      aria-valuemin={min}
+      tabIndex={0}
+      title="끌어서 폭을 바꿔요. 두 번 누르면 처음 폭으로 돌아가요."
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        drag.current = { x: e.clientX, w: width, hi: limit(), last: width };
+        e.currentTarget.classList.add("dragging");
+        document.documentElement.classList.add("resizing");
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        d.last = clamp(d.w + grow * (e.clientX - d.x), d.hi);
+        host()?.style.setProperty(cssVar, `${d.last}px`);
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        drag.current = null;
+        e.currentTarget.releasePointerCapture(e.pointerId);
+        e.currentTarget.classList.remove("dragging");
+        document.documentElement.classList.remove("resizing");
+        onCommit(d.last);
+      }}
+      onPointerCancel={(e) => {
+        drag.current = null;
+        e.currentTarget.classList.remove("dragging");
+        document.documentElement.classList.remove("resizing");
+        host()?.style.setProperty(cssVar, `${width}px`);
+      }}
+      onDoubleClick={() => onCommit(clamp(fallback, limit()))}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 48 : 16;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          const dir = e.key === "ArrowRight" ? 1 : -1;
+          onCommit(clamp(width + grow * dir * step, limit()));
+        }
+      }}
+    />
+  );
+}

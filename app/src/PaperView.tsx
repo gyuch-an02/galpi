@@ -6,8 +6,14 @@ import type { Analysis, Facet, Message, OpenedPaper, Scope } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { Desk, type CiteMark } from "./components/Desk";
 import { Assistant, type AskScope } from "./components/Assistant";
+import { Resizer } from "./ui";
 
 const ALL_ON: Record<Facet, boolean> = { result: true, method: true, novelty: true, limitation: true };
+
+// Panel widths: what each starts at, how narrow it may get, and how much room the paper keeps.
+const SIDE = { fallback: 256, min: 200, max: 440 };
+const ASST = { fallback: 392, min: 320, max: 720 };
+const DESK_MIN = 420;
 
 function loadPref<T>(key: string, fallback: T): T {
   try {
@@ -29,6 +35,21 @@ export function PaperView(props: { opened: OpenedPaper; loggedIn: boolean; onAut
   const [readingSid, setReadingSid] = useState<string | null>(opened.reading);
   const [facetsOn, setFacetsOn] = useState<Record<Facet, boolean>>(() => loadPref("galpi:facets", ALL_ON));
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sideW, setSideW] = useState<number>(() => loadPref("galpi:sidew", SIDE.fallback));
+  const [asstW, setAsstW] = useState<number>(() => loadPref("galpi:asstw", ASST.fallback));
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const commitSide = (w: number) => {
+    setSideW(w);
+    bodyRef.current?.style.setProperty("--side-w", `${w}px`);
+    localStorage.setItem("galpi:sidew", JSON.stringify(w));
+  };
+  const commitAsst = (w: number) => {
+    setAsstW(w);
+    bodyRef.current?.style.setProperty("--asst-w", `${w}px`);
+    localStorage.setItem("galpi:asstw", JSON.stringify(w));
+  };
+  // the room a panel may take: the window less the other panel, the gaps and the paper's share
+  const roomFor = (body: HTMLElement, other: number) => body.clientWidth - other - DESK_MIN - 32;
   const [hoverCite, setHoverCite] = useState<CiteMark | null>(null);
   const [jump, setJump] = useState<{ id: string; n: number; read: boolean } | null>(null);
   const [pickMode, setPickMode] = useState(false);
@@ -152,7 +173,11 @@ export function PaperView(props: { opened: OpenedPaper; loggedIn: boolean; onAut
   const cites: CiteMark[] = hoverCite ? [hoverCite] : scope.kind === "sentences" && pickMode ? scope.ids.map((id, i) => ({ id, n: i + 1 })) : [];
 
   return (
-    <div className={`body ${sidebarOpen ? "" : "no-side"}`}>
+    <div
+      ref={bodyRef}
+      className={`body ${sidebarOpen ? "" : "no-side"}`}
+      style={{ "--side-w": `${sideW}px`, "--asst-w": `${asstW}px` } as React.CSSProperties}
+    >
       {sidebarOpen && (
         <Sidebar
           idx={idx}
@@ -170,6 +195,19 @@ export function PaperView(props: { opened: OpenedPaper; loggedIn: boolean; onAut
           }
           onJumpSentence={jumpTo}
           footer={props.footer}
+        />
+      )}
+      {sidebarOpen && (
+        <Resizer
+          label="목차 패널 폭"
+          host={() => bodyRef.current}
+          cssVar="--side-w"
+          width={sideW}
+          min={SIDE.min}
+          max={(b) => Math.min(SIDE.max, roomFor(b, asstW))}
+          grow={1}
+          fallback={SIDE.fallback}
+          onCommit={commitSide}
         />
       )}
       <Desk
@@ -192,6 +230,17 @@ export function PaperView(props: { opened: OpenedPaper; loggedIn: boolean; onAut
         }}
         sidebarOpen={sidebarOpen}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
+      />
+      <Resizer
+        label="도우미 패널 폭"
+        host={() => bodyRef.current}
+        cssVar="--asst-w"
+        width={asstW}
+        min={ASST.min}
+        max={(b) => Math.min(ASST.max, roomFor(b, sidebarOpen ? sideW : 0))}
+        grow={-1}
+        fallback={ASST.fallback}
+        onCommit={commitAsst}
       />
       <Assistant
         idx={idx}
