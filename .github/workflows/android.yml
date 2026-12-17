@@ -1,0 +1,61 @@
+name: Android
+
+# Builds the phone app. On a push that touches the phone side it makes a test build to check that
+# everything compiles; the Release workflow builds the signed Galpi.apk that people install.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mobile/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            mobile/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: mobile/src-tauri -> target
+
+      - name: Install dependencies
+        run: |
+          npm ci --prefix app
+          npm ci --prefix mobile
+
+      - name: Build a test APK
+        working-directory: mobile
+        env:
+          NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          npx tauri android build --apk --target aarch64 --debug
+          find src-tauri/gen/android/app/build/outputs -name "*.apk" -print
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: galpi-debug-apk
+          path: mobile/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          retention-days: 7

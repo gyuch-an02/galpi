@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Folder, LibraryPaper } from "../types";
 import { GMark, Icon, IconButton, Menu } from "../ui";
+import { isPhone } from "../engine";
 
 export type LibView = "all" | "none" | number;
 export type LibMessage = { text: string; error?: boolean } | null;
@@ -170,7 +171,8 @@ function useDrag(tree: Tree, onDrop: (load: DragLoad, target: string) => void) {
   };
 
   const start = (e: React.PointerEvent, load: DragLoad, label: string) => {
-    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    // a finger on a touch screen scrolls; it does not drag
+    if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.pointerType === "touch") return;
     state.current = { x: e.clientX, y: e.clientY, load, label, started: false };
     const move = (ev: PointerEvent) => {
       const s = state.current;
@@ -247,8 +249,12 @@ export function Library(props: {
   onDeleteFolder: (f: Folder) => void;
   onSkim: (p: LibraryPaper, done: boolean) => void;
   top?: ReactNode;
+  /** on the phone: papers kept for reading while the PC is away */
+  kept?: Set<string>;
 }) {
   const { papers, view } = props;
+  // the phone uses the PC's library: no adding files, no paths, no dragging; folders as a row of chips
+  const phone = isPhone();
   const all = useMemo(() => papers ?? [], [papers]);
   const tree = useMemo(() => buildTree(props.folders, all), [props.folders, all]);
   const [query, setQuery] = useState("");
@@ -475,7 +481,7 @@ export function Library(props: {
 
   return (
     <>
-      <aside className="sidebar lib-side" aria-label="라이브러리 폴더">
+      {!phone && <aside className="sidebar lib-side" aria-label="라이브러리 폴더">
         <div className="scroll">
           <div className="paper">
             <h1>라이브러리</h1>
@@ -508,10 +514,26 @@ export function Library(props: {
           </nav>
         </div>
         <div className="side-foot">{props.footer}</div>
-      </aside>
+      </aside>}
 
       <main className={`library ${props.dragging ? "drop" : ""}`} aria-label="라이브러리">
         <div className="lib-inner">
+          {phone && (
+            <nav className="lib-chips" aria-label="폴더">
+              {(
+                [
+                  ["all", "모든 논문", all.length],
+                  ["none", "폴더 밖", unfiled],
+                  ...props.folders.filter((f) => f.parent === null).map((f) => [f.id, f.name, null] as const),
+                ] as const
+              ).map(([v, label, n]) => (
+                <button key={String(v)} type="button" aria-pressed={view === v} onClick={() => props.onView(v as LibView)}>
+                  {label}
+                  {n ? <span className="n">{n}</span> : null}
+                </button>
+              ))}
+            </nav>
+          )}
           {props.top}
           <header className="lib-head">
             <div className="lib-title">
@@ -536,7 +558,7 @@ export function Library(props: {
                     : [inView.length ? `논문 ${inView.length}편` : "논문 없음", subfolders.length ? `폴더 ${subfolders.length}개` : ""].filter(Boolean).join(", ")}
               </p>
             </div>
-            <div className="lib-head-actions" data-tour="add">
+            {!phone && <div className="lib-head-actions" data-tour="add">
               <button type="button" className="ghost" onClick={props.onImportFolder} disabled={!props.canAdd || !!props.busy}>
                 <Icon name="folder_add" size={18} />
                 폴더째 가져오기
@@ -545,7 +567,7 @@ export function Library(props: {
                 <Icon name="document_add" size={18} />
                 {props.busy ?? "PDF 추가"}
               </button>
-            </div>
+            </div>}
           </header>
 
           {props.notices}
@@ -745,6 +767,7 @@ export function Library(props: {
                             </span>
                           )}
                           {isOpen && <span className="item open">열려 있음</span>}
+                          {props.kept?.has(p.sha) && <span className="item">폰에 있음</span>}
                         </>
                       ) : (
                         <span className="item missing">
@@ -800,29 +823,33 @@ export function Library(props: {
                             <Icon name="checkmark_circle" size={16} />
                             {p.skimDone ? "훑고 끝 표시 지우기" : "훑은 걸로 끝내기"}
                           </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            disabled={!p.exists}
-                            onClick={() => {
-                              setMenuFor(null);
-                              props.onReveal(p);
-                            }}
-                          >
-                            <Icon name="folder_open" size={16} />
-                            파일 위치 열기
-                          </button>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setMenuFor(null);
-                              props.onRelocate(p);
-                            }}
-                          >
-                            <Icon name="document_search" size={16} />
-                            파일 다시 찾기
-                          </button>
+                          {!phone && (
+                            <>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                disabled={!p.exists}
+                                onClick={() => {
+                                  setMenuFor(null);
+                                  props.onReveal(p);
+                                }}
+                              >
+                                <Icon name="folder_open" size={16} />
+                                파일 위치 열기
+                              </button>
+                              <button
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setMenuFor(null);
+                                  props.onRelocate(p);
+                                }}
+                              >
+                                <Icon name="document_search" size={16} />
+                                파일 다시 찾기
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             role="menuitem"

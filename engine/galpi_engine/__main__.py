@@ -58,7 +58,10 @@ async def run(port: int, data: Path, fake: bool, token: str | None):
     scholar = Scholar(store, data / "s2key.txt")
     service = Service(store, brain, scholar, documents_dir() / "Galpi")
     token = token or secrets.token_urlsafe(24)
-    app = make_app(service, token)
+    from .remote import Remote
+
+    remote = Remote(data)
+    app = make_app(service, token, remote)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", port)
@@ -66,6 +69,19 @@ async def run(port: int, data: Path, fake: bool, token: str | None):
     actual = site._server.sockets[0].getsockname()[1]
     sys.stdout.write(json.dumps({"port": actual, "token": token}) + "\n")
     sys.stdout.flush()
+    # phones: listen on the Tailscale address when the person turned it on, and follow Tailscale
+    # coming up later or changing its address
+    remote.attach(runner)
+
+    async def keep_remote():
+        while True:
+            try:
+                await remote.apply()
+            except Exception:  # noqa: BLE001  the phone listener must never stop the engine
+                logging.getLogger("galpi").exception("phone listener")
+            await asyncio.sleep(60)
+
+    remote_task = asyncio.get_running_loop().create_task(keep_remote())
     # stop when the app closes our stdin (the app's lifetime is ours)
     loop = asyncio.get_running_loop()
     loop.set_exception_handler(lambda _l, ctx: logging.getLogger("galpi").error("event loop: %s", ctx.get("message"), exc_info=ctx.get("exception")))
@@ -73,6 +89,7 @@ async def run(port: int, data: Path, fake: bool, token: str | None):
         await asyncio.Event().wait()
     else:
         await loop.run_in_executor(None, sys.stdin.read)
+    remote_task.cancel()
     await scholar.close()
     await runner.cleanup()
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from aiohttp import web
 
 from .brain import MODELS, BrainError
+from .remote import on_tailnet, remote_allowed
 from .scholar import ScholarError
 
 log = logging.getLogger("galpi.server")
@@ -42,7 +43,15 @@ ALLOWED_ORIGINS = {
 }
 
 
-def make_app(service, token: str | None = None) -> web.Application:
+def is_remote(request: web.Request) -> bool:
+    """Whether the request came in on the phone listener (any address but this PC's loopback)."""
+    sock = request.transport.get_extra_info("sockname") if request.transport else None
+    host = sock[0] if sock else "127.0.0.1"
+    return host not in ("127.0.0.1", "::1")
+
+
+def make_app(service, token: str | None = None, remote=None) -> web.Application:
+    """`remote` (a remote.Remote) lets paired phones in on the Tailscale address; None keeps it local."""
     token = token or secrets.token_urlsafe(24)
 
     @web.middleware
@@ -59,7 +68,26 @@ def make_app(service, token: str | None = None) -> web.Application:
         if request.method == "OPTIONS":
             return web.Response(status=204, headers=cors)
         supplied = request.headers.get("X-Galpi-Token") or request.query.get("token")
-        if request.path != "/health" and not secrets.compare_digest(supplied or "", token):
+        if remote is not None and is_remote(request):
+            # a phone: only from a Tailscale address, only with its own token, only what a phone may do
+            if not on_tailnet(request.remote):
+                return web.json_response({"error": "forbidden"}, status=403, headers=cors)
+            if request.path == "/pair" and request.method == "POST":
+                try:
+                    body = await request.json()
+                    return web.json_response(remote.pair(body.get("code", ""), body.get("name", "")), headers=cors)
+                except PermissionError as e:
+                    return web.json_response({"error": str(e), "kind": "pair"}, status=403, headers=cors)
+                except ValueError:
+                    return web.json_response({"error": "요청이 잘못됐어요."}, status=400, headers=cors)
+            if request.path != "/health":
+                if remote.device(supplied) is None:
+                    return web.json_response(
+                        {"error": "이 폰은 PC와 연결이 끊겼어요. PC의 갈피에서 다시 짝지어 주세요.", "kind": "unpaired"}, status=403, headers=cors
+                    )
+                if not remote_allowed(request.method, request.path):
+                    return web.json_response({"error": "폰에서는 할 수 없는 일이에요. PC에서 해 주세요.", "kind": "denied"}, status=403, headers=cors)
+        elif request.path != "/health" and not secrets.compare_digest(supplied or "", token):
             return web.json_response({"error": "forbidden"}, status=403, headers=cors)
         try:
             resp = await handler(request)
@@ -87,7 +115,35 @@ def make_app(service, token: str | None = None) -> web.Application:
     r = app.router
 
     async def health(_):
-        return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "api": 1})
+
+    # ---- phones: set up on the PC, used from the phone ---------------------------------------
+    def need_remote():
+        if remote is None:
+            raise web.HTTPNotFound()
+        return remote
+
+    async def remote_status(_):
+        return web.json_response(need_remote().status())
+
+    async def remote_set(request):
+        body = await request.json()
+        return web.json_response(await need_remote().set_enabled(bool(body.get("enabled"))))
+
+    async def remote_code(_):
+        return web.json_response(need_remote().new_code())
+
+    async def remote_revoke(request):
+        return web.json_response(need_remote().revoke(request.match_info["id"]))
+
+    async def pair_local(_):
+        # pairing happens on the phone listener; on this PC there is nothing to pair
+        raise web.HTTPNotFound()
+
+    async def open_by_sha(request):
+        """The phone opens a paper of the library by its hash; the PC knows where the file is."""
+        sha = request.match_info["sha"]
+        return web.json_response(service.open_paper(service.paper_path(sha)))
 
     async def debug_log(_):
         return web.json_response({"log": log_tail()})
@@ -313,6 +369,12 @@ def make_app(service, token: str | None = None) -> web.Application:
         return web.json_response(await service.translate(request.match_info["sha"], body["ids"]))
 
     r.add_get("/health", health)
+    r.add_get("/remote", remote_status)
+    r.add_put("/remote", remote_set)
+    r.add_post("/remote/code", remote_code)
+    r.add_delete("/remote/devices/{id}", remote_revoke)
+    r.add_post("/pair", pair_local)
+    r.add_post("/papers/{sha}/open", open_by_sha)
     r.add_get("/debug/log", debug_log)
     r.add_get("/auth/status", auth_status)
     r.add_post("/auth/login", auth_login)

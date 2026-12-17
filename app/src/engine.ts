@@ -1,9 +1,52 @@
-// Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureBox, FigureExplain, SectionExplain } from "./types";
+// Talks to the Galpi engine: on the PC, the Python program the app starts on 127.0.0.1;
+// on the phone, the same engine on the paired PC, reached over Tailscale with the phone's own token.
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureBox, FigureExplain, SectionExplain, RemoteStatus } from "./types";
 
 export interface EngineInfo {
-  port: number;
+  /** e.g. http://127.0.0.1:47813, or the PC's Tailscale address on the phone */
+  base: string;
   token: string;
+}
+
+/** The Android app (or a browser at ?phone for development): Galpi on the phone, talking to the PC. */
+export const isPhone = () =>
+  typeof navigator !== "undefined" && (/Android/i.test(navigator.userAgent) || new URLSearchParams(location.search).has("phone"));
+
+/** The PC this phone is paired with. */
+export type PcLink = { host: string; port: number; token: string; pc: string; id: string };
+const PC_KEY = "galpi:pc";
+export function loadPc(): PcLink | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(PC_KEY) || "null");
+    return v && v.host && v.token ? v : null;
+  } catch {
+    return null;
+  }
+}
+export function forgetPc() {
+  localStorage.removeItem(PC_KEY);
+  infoPromise = null;
+}
+
+/** Pair with a PC by the one-time code that its Galpi shows, and keep the token it gives. */
+export async function pairWith(host: string, port: number, code: string, name: string): Promise<PcLink> {
+  let res: Response;
+  try {
+    res = await fetch(`http://${host}:${port}/pair`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, name }),
+      signal: AbortSignal.timeout(12000),
+    });
+  } catch {
+    throw new EngineError("PC에 닿지 않아요. 폰과 PC 모두 Tailscale이 켜져 있는지, PC에서 갈피가 실행 중인지 확인해 주세요.", "offline");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new EngineError(data.error || `연결하지 못했어요 (${res.status})`, data.kind || "pair");
+  const pc: PcLink = { host, port, token: data.token, pc: data.pc || "PC", id: data.id };
+  localStorage.setItem(PC_KEY, JSON.stringify(pc));
+  infoPromise = null;
+  return pc;
 }
 
 export class EngineError extends Error {
@@ -17,11 +60,16 @@ export class EngineError extends Error {
 const isTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function engineInfo(): Promise<EngineInfo> {
+  if (isPhone()) {
+    const pc = loadPc();
+    if (!pc) throw new EngineError("PC와 아직 연결하지 않았어요.", "unpaired");
+    return { base: `http://${pc.host}:${pc.port}`, token: pc.token };
+  }
   if (isTauri()) {
     const { invoke } = await import("@tauri-apps/api/core");
     for (let i = 0; i < 200; i++) {
-      const info = await invoke<EngineInfo | null>("engine_info");
-      if (info) return info;
+      const info = await invoke<{ port: number; token: string } | null>("engine_info");
+      if (info) return { base: `http://127.0.0.1:${info.port}`, token: info.token };
       const err = await invoke<string | null>("engine_error");
       if (err) throw new EngineError(err, "engine");
       await new Promise((r) => setTimeout(r, 100));
@@ -33,7 +81,7 @@ async function engineInfo(): Promise<EngineInfo> {
   const port = Number(q.get("engine") || import.meta.env.VITE_ENGINE_PORT);
   const token = q.get("token") || import.meta.env.VITE_ENGINE_TOKEN || "";
   if (!port) throw new EngineError("엔진 주소가 없어요.", "engine");
-  return { port, token };
+  return { base: `http://127.0.0.1:${port}`, token };
 }
 
 let infoPromise: Promise<EngineInfo> | null = null;
@@ -45,16 +93,35 @@ function reconnect() {
 }
 
 const LOST = "갈피 엔진과 연결이 끊겼어요. 엔진을 다시 시작했으니 한 번 더 시도해 주세요.";
+export const OFFLINE = "PC에 닿지 않아요. PC에서 갈피가 켜져 있고, 폰과 PC 모두 Tailscale이 켜져 있는지 확인해 주세요.";
+
+/** Lets the phone app hear when the PC stops or starts answering. */
+type LinkListener = (online: boolean) => void;
+const linkListeners = new Set<LinkListener>();
+export function onLink(f: LinkListener) {
+  linkListeners.add(f);
+  return () => linkListeners.delete(f);
+}
+const tellLink = (online: boolean) => linkListeners.forEach((f) => f(online));
 
 async function send(method: string, path: string, body?: unknown, retry = true): Promise<Response> {
-  const { port, token } = await connect();
+  const { base, token } = await connect();
+  const phone = isPhone();
   try {
-    return await fetch(`http://127.0.0.1:${port}${path}`, {
+    const res = await fetch(`${base}${path}`, {
       method,
       headers: { "Content-Type": "application/json", "X-Galpi-Token": token },
       body: body === undefined ? undefined : JSON.stringify(body),
+      // over the network a reading can hang: give up on it, but let Claude's work take its time
+      signal: phone && method === "GET" ? AbortSignal.timeout(15000) : undefined,
     });
+    if (phone) tellLink(true);
+    return res;
   } catch {
+    if (phone) {
+      tellLink(false);
+      throw new EngineError(OFFLINE, "offline");
+    }
     // connection refused or dropped: the engine stopped
     reconnect();
     if (retry && method === "GET") return send(method, path, body, false);
@@ -62,10 +129,20 @@ async function send(method: string, path: string, body?: unknown, retry = true):
   }
 }
 
+/** The PC cut this phone off (or forgot it): the phone app goes back to pairing. */
+const unpairedListeners = new Set<() => void>();
+export function onUnpaired(f: () => void) {
+  unpairedListeners.add(f);
+  return () => unpairedListeners.delete(f);
+}
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await send(method, path, body);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new EngineError(data.error || `요청이 실패했어요 (${res.status})`, data.kind || "error");
+  if (!res.ok) {
+    if (data.kind === "unpaired") unpairedListeners.forEach((f) => f());
+    throw new EngineError(data.error || `요청이 실패했어요 (${res.status})`, data.kind || "error");
+  }
   return data as T;
 }
 
@@ -89,8 +166,8 @@ export const api = {
   feedBuild: (force = false) => call<FeedView & { started: boolean }>("POST", "/feed/build", { force }),
   feedFigures: (pid: string) => call<{ figures: FigureInfo[] }>("POST", `/feed/${pid}/figures`, {}),
   async figureBase() {
-    const { port, token } = await connect();
-    return (pid: string, file: string) => `http://127.0.0.1:${port}/feed/${encodeURIComponent(pid)}/figures/${file}?token=${encodeURIComponent(token)}`;
+    const { base, token } = await connect();
+    return (pid: string, file: string) => `${base}/feed/${encodeURIComponent(pid)}/figures/${file}?token=${encodeURIComponent(token)}`;
   },
   feedKeywords: (keywords: string[]) => call<{ keywords: string[] }>("PUT", "/feed/keywords", { keywords }),
   feedAction: (pid: string, action: "later" | "dismiss" | "undo" | "add") =>
@@ -103,6 +180,9 @@ export const api = {
   removePaper: (sha: string) => call("DELETE", `/library/${sha}`),
   relocate: (sha: string, path: string) => call("PUT", `/library/${sha}/path`, { path }),
   open: (path: string) => call<OpenedPaper>("POST", "/papers/open", { path }),
+  /** the phone opens a paper of the library by its hash */
+  openSha: (sha: string) => call<OpenedPaper>("POST", `/papers/${sha}/open`, {}),
+  health: () => call<{ ok: boolean; api?: number }>("GET", "/health"),
   analyze: (sha: string, force = false) => call<Analysis>("POST", `/papers/${sha}/analyze`, { force }),
   reading: (sha: string, sid: string, heartbeat = false) => call<ReadEvents>("PUT", `/papers/${sha}/reading`, { sid, heartbeat }),
   today: () => call<TodaySummary>("GET", "/today"),
@@ -118,14 +198,18 @@ export const api = {
   explain: (sha: string, ids: string[]) => call<{ ids: string[]; text: string }>("POST", `/papers/${sha}/explain`, { ids }),
   define: (sha: string, term: string, id: string) => call<{ text: string }>("POST", `/papers/${sha}/define`, { term, id }),
   translate: (sha: string, ids: string[]) => call<{ items: { id: string; ko: string }[] }>("POST", `/papers/${sha}/translate`, { ids }),
+  remote: () => call<RemoteStatus>("GET", "/remote"),
+  setRemote: (enabled: boolean) => call<RemoteStatus>("PUT", "/remote", { enabled }),
+  remoteCode: () => call<RemoteStatus>("POST", "/remote/code", {}),
+  revokeDevice: (id: string) => call<RemoteStatus>("DELETE", `/remote/devices/${encodeURIComponent(id)}`),
   explainSection: (sha: string, sid: string) => call<SectionExplain>("POST", `/papers/${sha}/sections/${encodeURIComponent(sid)}/explain`, {}),
   paperFigures: (sha: string) => call<{ figures: FigureBox[] }>("GET", `/papers/${sha}/figures`),
   explainFigure: (sha: string, n: string) => call<FigureExplain>("POST", `/papers/${sha}/figures/${encodeURIComponent(n)}/explain`, {}),
   translations: (sha: string) => call<WholeTranslation>("GET", `/papers/${sha}/translate-all`),
   translateAll: (sha: string) => call<WholeTranslation>("POST", `/papers/${sha}/translate-all`, {}),
   async fileUrl(sha: string) {
-    const { port, token } = await connect();
-    return `http://127.0.0.1:${port}/papers/${sha}/file?token=${encodeURIComponent(token)}`;
+    const { base, token } = await connect();
+    return `${base}/papers/${sha}/file?token=${encodeURIComponent(token)}`;
   },
 };
 

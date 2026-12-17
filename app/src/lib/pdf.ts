@@ -10,10 +10,12 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export type { PDFDocumentProxy };
 
-export async function loadPdf(url: string): Promise<PDFDocumentProxy> {
+/** Open a PDF by its address, or (on the phone) from bytes that the phone keeps. */
+export async function loadPdf(src: string | Uint8Array): Promise<PDFDocumentProxy> {
   const base = new URL("pdfjs/", document.baseURI).href;
   return pdfjs.getDocument({
-    url,
+    // PDF.js takes the bytes over to its worker: hand it a copy, so the kept copy stays whole
+    ...(typeof src === "string" ? { url: src } : { data: src.slice() }),
     cMapUrl: base + "cmaps/",
     cMapPacked: true,
     standardFontDataUrl: base + "standard_fonts/",

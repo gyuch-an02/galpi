@@ -8,6 +8,7 @@ import { api, isTauri } from "../engine";
 import { openExternal } from "../lib/open";
 import { applyPageTone, loadPageTone, type PageTone } from "../lib/pagetone";
 import { accountLabel } from "./Welcome";
+import { PhoneDialog, PhoneSettings } from "./PhoneLink";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -188,6 +189,7 @@ export function SideFooter(props: {
   onCheckUpdate: () => Promise<string>;
   version: string;
 }) {
+  const [phoneOpen, setPhoneOpen] = useState(false);
   const { auth, onLogin, theme, onTheme, update } = props;
   const [open, setOpen] = useState(false);
   const [askOut, setAskOut] = useState(false);
@@ -259,6 +261,12 @@ export function SideFooter(props: {
           </div>
           <PageToneSetting />
           <NotifySettings />
+          <PhoneSettings
+            onPair={() => {
+              setOpen(false);
+              setPhoneOpen(true);
+            }}
+          />
           <h3 style={{ marginTop: 4 }}>Claude 계정</h3>
           <p className="line" style={{ margin: 0 }}>
             {on ? `${who ? `${who} 계정으로 연결돼 있어요. ` : ""}이 PC의 Claude Code 로그인을 써요. 질문과 요약은 내 구독 한도 안에서 처리돼요.` : label}
@@ -385,6 +393,7 @@ export function SideFooter(props: {
           {logMsg && <p className="line" style={{ margin: 0 }}>{logMsg}</p>}
         </div>
       )}
+      {phoneOpen && <PhoneDialog onClose={() => setPhoneOpen(false)} />}
     </>
   );
 }

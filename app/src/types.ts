@@ -289,3 +289,15 @@ export type FigureExplain = { n: string; what: string; read: string; finding: st
 
 /** what one section does and what to take from it, made when the reader reaches it */
 export type SectionExplain = { id: string; role: string; points: { text: string; ids: string[] }[]; watch: string; empty?: boolean };
+
+/** phones that may use this PC's Galpi over Tailscale */
+export type RemoteStatus = {
+  enabled: boolean;
+  listening: boolean;
+  address: string | null;
+  port: number;
+  error: string | null;
+  pc: string;
+  devices: { id: string; name: string; created: number; lastSeen: number }[];
+  code: { code: string; until: number } | null;
+};

@@ -446,3 +446,54 @@ def test_section_explanation_is_made_once(service):
     assert len(calls) == 1
     again = asyncio.run(service.explain_section(sha, sec.id))
     assert again == a and len(calls) == 1
+
+
+async def test_phone_pairing_and_limits(service, tmp_path, monkeypatch):
+    """A phone pairs once with a one-time code, then uses its own token for what a phone may do."""
+    from galpi_engine import server as srv
+    from galpi_engine.remote import Remote
+
+    # requests that carry X-Test-Remote come in on the phone listener, from a Tailscale address
+    monkeypatch.setattr(srv, "is_remote", lambda request: "X-Test-Remote" in request.headers)
+    monkeypatch.setattr(srv, "on_tailnet", lambda ip: True)
+    remote = Remote(tmp_path, find_ip=lambda: "100.101.102.103")
+    app = make_app(service, "secret", remote)
+    local = {"X-Galpi-Token": "secret"}
+    async with TestClient(TestServer(app)) as client:
+        sha = (await (await client.post("/papers/open", json={"path": str(FIX)}, headers=local)).json())["sha"]
+        # setting up happens on the PC only
+        st = await (await client.put("/remote", json={"enabled": True}, headers=local)).json()
+        assert st["enabled"] and st["address"] == "100.101.102.103" and st["error"] is None
+        code = (await (await client.post("/remote/code", headers=local)).json())["code"]["code"]
+        phone = {"X-Test-Remote": "1"}
+        assert (await client.post("/pair", json={"code": "wrong", "name": "Pixel"}, headers=phone)).status == 403
+        r = await client.post("/pair", json={"code": code, "name": "Pixel"}, headers=phone)
+        assert r.status == 200
+        token = (await r.json())["token"]
+        assert (await client.post("/pair", json={"code": code, "name": "again"}, headers=phone)).status == 403
+        assert "hash" not in (await (await client.get("/remote", headers=local)).json())["devices"][0]
+        # the phone's own token works; the PC's token does not, and nothing works without one
+        me = {**phone, "X-Galpi-Token": token}
+        assert (await client.get("/library", headers=me)).status == 200
+        assert (await client.get("/library", headers={**phone, "X-Galpi-Token": "secret"})).status == 403
+        assert (await client.get("/library", headers=phone)).status == 403
+        r = await client.post(f"/papers/{sha}/open", headers=me)
+        assert r.status == 200 and (await r.json())["sha"] == sha
+        r = await client.get(f"/papers/{sha}/file", headers=me)
+        assert r.status == 200 and (await r.read())[:4] == b"%PDF"
+        # what a phone may not do
+        for method, path in (("POST", "/auth/login"), ("POST", "/auth/logout"), ("GET", "/debug/log"), ("PUT", "/settings/s2key"),
+                             ("PUT", "/remote"), ("POST", "/papers/open"), ("POST", "/library/add"), ("PUT", f"/library/{sha}/path")):
+            r = await client.request(method, path, json={}, headers=me)
+            assert r.status == 403 and (await r.json())["kind"] == "denied", path
+        # from outside Tailscale, nothing
+        monkeypatch.setattr(srv, "on_tailnet", lambda ip: False)
+        assert (await client.get("/library", headers=me)).status == 403
+        monkeypatch.setattr(srv, "on_tailnet", lambda ip: True)
+        # the PC can cut the phone off
+        dev = (await (await client.get("/remote", headers=local)).json())["devices"][0]["id"]
+        await client.delete(f"/remote/devices/{dev}", headers=local)
+        r = await client.get("/library", headers=me)
+        assert r.status == 403 and (await r.json())["kind"] == "unpaired"
+        # pairing on the PC's own address is not a thing
+        assert (await client.post("/pair", json={"code": code}, headers=local)).status == 404

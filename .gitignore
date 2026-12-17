@@ -12,3 +12,8 @@ app/src-tauri/binaries/galpi-engine-*
 *.key.pub
 .env
 app/public/pdfjs/
+mobile/src-tauri/target/
+mobile/src-tauri/gen/schemas/
+*.jks
+*.keystore
+keystore.properties

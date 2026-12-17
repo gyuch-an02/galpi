@@ -1,6 +1,7 @@
 // One open paper: the sidebar, the desk and the assistant, and the state they share.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, chat } from "./engine";
+import { api, chat, isPhone } from "./engine";
+import { queueReading, savePaper } from "./lib/offline";
 import { buildIndex } from "./paper";
 import type { Analysis, Facet, Message, OpenedPaper, ReadEvents, Scope, Session } from "./types";
 import { Sidebar } from "./components/Sidebar";
@@ -36,8 +37,13 @@ export function PaperView(props: {
   session?: Session | null;
   onEndSession: () => void;
   onReadEvents: (ev: ReadEvents) => void;
+  /** on the phone: the way back to the library (the paper fills the screen) */
+  onBack?: () => void;
 }) {
   const { opened, loggedIn } = props;
+  const phone = isPhone();
+  // on the phone the assistant comes up from the bottom over the paper
+  const [sheet, setSheet] = useState(false);
   const sha = opened.sha;
   const idx = useMemo(() => buildIndex(opened.map), [opened.map]);
 
@@ -73,7 +79,7 @@ export function PaperView(props: {
     setBodyW(el.clientWidth);
     return () => ro.disconnect();
   }, []);
-  const narrow = bodyW > 0 && bodyW - sideW - asstW - 24 < DESK_COMFORT;
+  const narrow = phone || (bodyW > 0 && bodyW - sideW - asstW - 24 < DESK_COMFORT);
   const asstShown = narrow ? Math.max(ASST.min, Math.min(asstW, bodyW - DESK_COMFORT - 16)) : asstW;
   const [drawer, setDrawer] = useState(false);
   useEffect(() => {
@@ -108,6 +114,7 @@ export function PaperView(props: {
       try {
         const a = await api.analyze(sha, force);
         setAnalysis(a);
+        if (phone) savePaper({ ...opened, analysis: a, reading: readingRef.current ?? opened.reading });
         setAnalysisState("ready");
       } catch (e) {
         const err = e as Error & { kind?: string };
@@ -141,7 +148,15 @@ export function PaperView(props: {
     (sid: string) => {
       setReadingSid(sid);
       window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => api.reading(sha, sid).then(handleEvents).catch(() => {}), 1200);
+      saveTimer.current = window.setTimeout(
+        () =>
+          api
+            .reading(sha, sid)
+            .then(handleEvents)
+            // on the phone with the PC away, the place waits on the phone
+            .catch((e) => (phone && e.kind === "offline" ? queueReading(sha, sid) : undefined)),
+        1200,
+      );
     },
     [sha, handleEvents],
   );
@@ -255,7 +270,7 @@ export function PaperView(props: {
   return (
     <div
       ref={bodyRef}
-      className={`body ${narrow ? "narrow" : sidebarOpen ? "" : "no-side"}`}
+      className={`body ${phone ? "narrow phone-paper" : narrow ? "narrow" : sidebarOpen ? "" : "no-side"}`}
       style={{ "--side-w": `${sideW}px`, "--asst-w": `${asstShown}px` } as React.CSSProperties}
     >
       {showSide && (
@@ -317,8 +332,10 @@ export function PaperView(props: {
         onToggleSidebar={() => (narrow ? setDrawer((v) => !v) : setSidebarOpen((v) => !v))}
         onOpenPaper={props.onOpenPaper}
         overlay={overlay}
+        onBack={props.onBack}
+        onAssistant={phone ? () => setSheet(true) : undefined}
       />
-      <Resizer
+      {!phone && <Resizer
         label="도우미 패널 폭"
         host={() => bodyRef.current}
         cssVar="--asst-w"
@@ -328,7 +345,8 @@ export function PaperView(props: {
         grow={-1}
         fallback={ASST.fallback}
         onCommit={commitAsst}
-      />
+      />}
+      <AsstWrap phone={phone} open={sheet} onClose={() => setSheet(false)}>
       <Assistant
         sha={sha}
         idx={idx}
@@ -360,9 +378,14 @@ export function PaperView(props: {
         model={model}
         setModel={setModel}
         onCiteHover={setHoverCite}
-        onCiteClick={(id) => jumpTo(id, false)}
+        onCiteClick={(id) => {
+          jumpTo(id, false);
+          // on the phone the sheet steps aside so the sentence can be seen
+          if (phone) setSheet(false);
+        }}
         draftRef={draftRef}
       />
+      </AsstWrap>
       {quizOpen && session && (
         <QuizDialog
           sha={sha}
@@ -379,6 +402,19 @@ export function PaperView(props: {
           onEvidence={(sid) => jumpTo(sid, false)}
         />
       )}
+    </div>
+  );
+}
+
+/** On the phone the assistant is a sheet over the lower part of the paper, opened from the toolbar. */
+function AsstWrap(props: { phone: boolean; open: boolean; onClose: () => void; children: React.ReactNode }) {
+  if (!props.phone) return <>{props.children}</>;
+  return (
+    <div className={`asst-sheet ${props.open ? "open" : ""}`} role="dialog" aria-label="도우미" aria-hidden={!props.open}>
+      <button type="button" className="sheet-grip" aria-label="도우미 닫기" onClick={props.onClose}>
+        <span aria-hidden="true" />
+      </button>
+      {props.children}
     </div>
   );
 }

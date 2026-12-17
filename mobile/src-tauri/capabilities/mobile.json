@@ -1,0 +1,7 @@
+{
+  "identifier": "mobile",
+  "description": "The QR scanner exists only on the phone",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["barcode-scanner:default"]
+}

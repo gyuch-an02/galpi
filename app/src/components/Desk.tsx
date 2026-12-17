@@ -1,7 +1,8 @@
 // The desk: the real PDF pages, and everything Galpi lays on them (highlights, the ribbon,
 // cited sentences, terms, the picked sentence with its toolbar and card, translations, focus veil).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { api } from "../engine";
+import { api, isPhone } from "../engine";
+import { pdfBytes } from "../lib/offline";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
 import type { Analysis, CitationMarker, Facet, Rect, RefEntry, WholeTranslation, FigureBox } from "../types";
@@ -72,6 +73,9 @@ export function Desk(props: {
   onToggleSidebar: () => void;
   onOpenPaper: (p: { sha: string; path?: string }) => void;
   overlay?: React.ReactNode;
+  /** on the phone: a way back to the library, and a button that brings up the assistant */
+  onBack?: () => void;
+  onAssistant?: () => void;
 }) {
   const { sha, idx, analysis, facetsOn, readingSid, currentSection, cites, pickMode } = props;
   const pages = idx.map.pages;
@@ -107,7 +111,8 @@ export function Desk(props: {
     let loaded: PDFDocumentProxy | null = null;
     (async () => {
       try {
-        const d = await loadPdf(await api.fileUrl(sha));
+        // the phone reads the PDF from what it keeps, or fetches it from the PC and keeps it
+        const d = await loadPdf(isPhone() ? await pdfBytes(sha) : await api.fileUrl(sha));
         if (dead) return void d.loadingTask.destroy();
         loaded = d;
         setDoc(d);
@@ -142,8 +147,10 @@ export function Desk(props: {
   const maxW = useMemo(() => Math.max(...pages.map((p) => p[0])), [pages]);
   useLayoutEffect(() => {
     if (scale !== null || !scroller.current) return;
-    const w = scroller.current.clientWidth - 48;
-    setScale(Math.min(1.6, Math.max(0.8, w / maxW)));
+    // the phone fits the page to the screen's width (fingers zoom in); the PC keeps text readable at 80%
+    const phone = isPhone();
+    const w = scroller.current.clientWidth - (phone ? 16 : 48);
+    setScale(Math.min(1.6, Math.max(phone ? 0.4 : 0.8, w / maxW)));
   }, [scale, maxW]);
   const s = scale ?? 1;
   const offsets = useMemo(() => {
@@ -255,7 +262,50 @@ export function Desk(props: {
       }, 160);
     };
     el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
+
+    // two fingers on a touch screen: the same pinch, around the point between the fingers
+    let touch: { d: number; x: number; y: number; factor: number } | null = null;
+    const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const tstart = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      const box = el.getBoundingClientRect();
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      touch = { d: spread(e.touches), x: mx - box.left, y: my - box.top, factor: 1 };
+      const pages = pagesRef.current;
+      if (pages) {
+        const pb = pages.getBoundingClientRect();
+        pages.style.transformOrigin = `${mx - pb.left}px ${my - pb.top}px`;
+      }
+    };
+    const tmove = (e: TouchEvent) => {
+      if (!touch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const cur = scale ?? 1;
+      touch.factor = Math.min(3 / cur, Math.max(0.5 / cur, spread(e.touches) / touch.d));
+      if (pagesRef.current) pagesRef.current.style.transform = `scale(${touch.factor})`;
+    };
+    const tend = (e: TouchEvent) => {
+      if (!touch || e.touches.length >= 2) return;
+      const done = touch;
+      touch = null;
+      if (Math.abs(done.factor - 1) < 0.01) {
+        if (pagesRef.current) pagesRef.current.style.transform = "";
+        return;
+      }
+      zoomTo((scale ?? 1) * done.factor, { x: done.x, y: done.y });
+    };
+    el.addEventListener("touchstart", tstart, { passive: true });
+    el.addEventListener("touchmove", tmove, { passive: false });
+    el.addEventListener("touchend", tend);
+    el.addEventListener("touchcancel", tend);
+    return () => {
+      el.removeEventListener("wheel", wheel);
+      el.removeEventListener("touchstart", tstart);
+      el.removeEventListener("touchmove", tmove);
+      el.removeEventListener("touchend", tend);
+      el.removeEventListener("touchcancel", tend);
+    };
   }, [zoomTo, scale]);
 
   // ---- scrolling: visible pages, page number, reading position ----------------
@@ -1030,15 +1080,20 @@ export function Desk(props: {
         </button>
       )}
       <div className="dtool" role="toolbar" aria-label="보기 도구">
+        {props.onBack && <IconButton icon="chevron_left" label="라이브러리로" onClick={props.onBack} />}
         <IconButton icon="panel_left" label={props.sidebarOpen ? "목차 접기" : "목차 펴기"} aria-expanded={props.sidebarOpen} onClick={props.onToggleSidebar} />
-        <span className="sep" aria-hidden="true" />
-        <div className="tgroup" data-tour="zoom">
-          <IconButton icon="zoom_out" label="축소" onClick={() => zoomTo(s - 0.1)} />
-          <button type="button" className="num" style={{ minWidth: 46 }} title="폭에 맞추기" onClick={() => setScale(null)}>
-            {Math.round(s * 100)}%
-          </button>
-          <IconButton icon="zoom_in" label="확대" onClick={() => zoomTo(s + 0.1)} />
-        </div>
+        {!isPhone() && (
+          <>
+            <span className="sep" aria-hidden="true" />
+            <div className="tgroup" data-tour="zoom">
+              <IconButton icon="zoom_out" label="축소" onClick={() => zoomTo(s - 0.1)} />
+              <button type="button" className="num" style={{ minWidth: 46 }} title="폭에 맞추기" onClick={() => setScale(null)}>
+                {Math.round(s * 100)}%
+              </button>
+              <IconButton icon="zoom_in" label="확대" onClick={() => zoomTo(s + 0.1)} />
+            </div>
+          </>
+        )}
         <span className="sep pageno" aria-hidden="true" />
         <span className="num pageno" style={{ minWidth: 52 }} aria-label={`${pages.length}쪽 중 ${pageNo + 1}쪽`}>
           {pageNo + 1} / {pages.length}
@@ -1164,6 +1219,11 @@ export function Desk(props: {
             </div>
             <span className="sep" aria-hidden="true" />
             <IconButton icon="search" label="찾기" onClick={() => setFinding(true)} />
+            {props.onAssistant && (
+              <button type="button" className="tog g-tog" aria-label="도우미 열기" title="도우미" onClick={props.onAssistant}>
+                <GMark size={20} />
+              </button>
+            )}
           </>
         )}
       </div>
