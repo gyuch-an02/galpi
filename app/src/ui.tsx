@@ -178,3 +178,23 @@ export function Resizer(props: {
     />
   );
 }
+
+/** An on/off switch with its label; the whole row toggles. */
+export function Toggle(props: { label: string; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean; hint?: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      className="toggle"
+      aria-checked={props.checked}
+      disabled={props.disabled}
+      title={props.hint}
+      onClick={() => props.onChange(!props.checked)}
+    >
+      <span className="toggle-label">{props.label}</span>
+      <span className="toggle-track" aria-hidden="true">
+        <span className="toggle-knob" />
+      </span>
+    </button>
+  );
+}

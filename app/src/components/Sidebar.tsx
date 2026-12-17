@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Analysis, AuthStatus, Facet } from "../types";
 import { FACETS, FACET_CLASS, FACET_LABEL, splitTitle, type PaperIndex } from "../paper";
-import { Icon, IconButton, Menu, Ribbon, useDismiss } from "../ui";
+import { Icon, IconButton, Menu, Ribbon, useDismiss, Toggle } from "../ui";
+import { autostartEnabled, loadNotify, notify, saveNotify, setAutostart, type NotifyPrefs } from "../lib/notify";
 import type { UpdateInfo } from "../lib/updater";
-import { api } from "../engine";
+import { api, isTauri } from "../engine";
 import { openExternal } from "../lib/open";
 
 export type ThemePref = "system" | "light" | "dark";
@@ -249,6 +250,7 @@ export function SideFooter(props: {
               </button>
             ))}
           </div>
+          <NotifySettings />
           <h3 style={{ marginTop: 4 }}>Claude 계정</h3>
           <p className="line" style={{ margin: 0 }}>
             {on ? "이 PC의 Claude Code 로그인을 써요. 질문과 요약은 내 구독 한도 안에서 처리돼요." : label}
@@ -330,6 +332,63 @@ export function SideFooter(props: {
           {logMsg && <p className="line" style={{ margin: 0 }}>{logMsg}</p>}
         </div>
       )}
+    </>
+  );
+}
+
+/** Reminders, and keeping Galpi around so they can arrive. */
+function NotifySettings() {
+  const [p, setP] = useState<NotifyPrefs>(loadNotify);
+  const [auto, setAuto] = useState<boolean | null>(null);
+  const [msg, setMsg] = useState("");
+  const desktop = isTauri();
+  useEffect(() => {
+    autostartEnabled().then(setAuto);
+  }, []);
+  const set = (patch: Partial<NotifyPrefs>) => {
+    const next = { ...p, ...patch };
+    setP(next);
+    saveNotify(next);
+  };
+  return (
+    <>
+      <h3 style={{ marginTop: 4 }}>알림</h3>
+      <Toggle label="목표를 못 채운 날 알려 주기" checked={p.reminder} onChange={(v) => set({ reminder: v })} />
+      {p.reminder && (
+        <label className="time-row">
+          <span className="line">알릴 시각</span>
+          <input type="time" value={p.time} onChange={(e) => e.target.value && set({ time: e.target.value })} />
+        </label>
+      )}
+      <Toggle label="오늘의 논문이 오면 알려 주기" checked={p.feed} onChange={(v) => set({ feed: v })} />
+      <Toggle label="창을 닫아도 트레이에서 실행" checked={p.background} onChange={(v) => set({ background: v })} />
+      <Toggle
+        label="Windows 시작 시 트레이에서 켜기"
+        checked={!!auto}
+        disabled={!desktop || auto === null}
+        onChange={async (v) => {
+          try {
+            setAuto(await setAutostart(v));
+            setMsg("");
+          } catch (e) {
+            setMsg(`바꾸지 못했어요: ${(e as Error).message}`);
+          }
+        }}
+      />
+      <p className="line" style={{ margin: 0 }}>
+        {p.background || auto ? "알림은 갈피가 켜져 있을 때 와요. 트레이 아이콘을 누르면 창이 다시 열려요." : "알림은 갈피가 켜져 있을 때만 와요. 창을 닫으면 알림도 멈춰요."}
+      </p>
+      {msg && <p className="line" style={{ margin: 0 }}>{msg}</p>}
+      <button
+        type="button"
+        className="action"
+        onClick={async () => {
+          const ok = await notify("갈피 알림을 확인해요", "이렇게 보이면 알림이 잘 와요.");
+          setMsg(ok ? "" : "Windows 설정에서 갈피의 알림이 꺼져 있어요.");
+        }}
+      >
+        알림 미리 보기
+      </button>
     </>
   );
 }

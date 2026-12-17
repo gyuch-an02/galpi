@@ -659,7 +659,7 @@ input::placeholder {
 .settings {
   bottom: 44px;
   left: 0;
-  width: 236px;
+  width: 272px;
   padding: 12px;
   gap: 10px;
   max-height: calc(100vh - 120px);
@@ -3524,4 +3524,111 @@ input::placeholder {
     animation: none;
     transform: translateX(-50%);
   }
+}
+
+/* ---- switches (settings) ---- */
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.toggle:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.toggle-label {
+  flex: 1;
+  line-height: 1.35;
+}
+.toggle-track {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 9px;
+  background: var(--fill2);
+  box-shadow: inset 0 0 0 1px var(--composer-edge);
+  transition: background 0.15s;
+}
+.toggle-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ink3);
+  transition: transform 0.15s, background 0.15s;
+}
+.toggle[aria-checked="true"] .toggle-track {
+  background: var(--accent);
+  box-shadow: none;
+}
+.toggle[aria-checked="true"] .toggle-knob {
+  transform: translateX(14px);
+  background: #fff;
+}
+.toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.settings .time-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.settings .time-row .line {
+  flex: 1;
+}
+.settings .time-row input {
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--fill2);
+  box-shadow: inset 0 0 0 1px var(--composer-edge);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  color-scheme: light dark;
+}
+@media (prefers-reduced-motion: reduce) {
+  .toggle-track,
+  .toggle-knob {
+    transition: none;
+  }
+}
+.menu .toggle,
+.menu .toggle[aria-checked="true"] {
+  height: auto;
+  min-height: 32px;
+  padding: 4px 6px 4px 0;
+  white-space: normal;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ink);
+}
+.menu .toggle:hover {
+  background: transparent;
+}
+.menu .toggle:hover .toggle-track {
+  box-shadow: inset 0 0 0 1px var(--ink3);
+}
+.menu .toggle[aria-checked="true"]:hover .toggle-track {
+  box-shadow: none;
+}
+/* the settings popup scrolls; its rows keep their height instead of squeezing */
+.settings > * {
+  flex-shrink: 0;
 }

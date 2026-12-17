@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useReminders } from "./lib/notify";
 import { api, connect, isTauri } from "./engine";
 import type { AuthStatus, Folder, Goal, LibraryPaper, OpenedPaper, ReadEvents, Session, TodayPick, TodaySummary } from "./types";
 import { TitleBar } from "./components/TitleBar";
@@ -229,6 +230,9 @@ export default function App() {
       refreshToday();
     }
   }, [connected, active, refreshLibrary, refreshToday]);
+
+  // reminders and the feed notice, also while the window is closed to the tray
+  useReminders({ connected, onToday: setToday, onFeedCount: setFeedCount });
 
   // remember open tabs
   useEffect(() => {

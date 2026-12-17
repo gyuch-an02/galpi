@@ -1,9 +1,12 @@
 //! Galpi's window. It starts the local engine (a Python program bundled next to the app),
 //! hands its address and session token to the web view, and stops it on exit.
+//! It can also keep running in the tray after its window is closed, so reading reminders arrive.
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use tauri::{Manager, RunEvent};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, RunEvent, WindowEvent};
 use tauri_plugin_shell::{process::CommandChild, process::CommandEvent, ShellExt};
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -29,6 +32,28 @@ fn engine_info(state: tauri::State<'_, Engine>) -> Option<EngineInfo> {
 #[tauri::command]
 fn engine_error(state: tauri::State<'_, Engine>) -> Option<String> {
     state.error.lock().unwrap().clone()
+}
+
+/// Whether closing the window keeps Galpi running in the tray (so reminders can arrive).
+#[derive(Default)]
+struct Background(Mutex<bool>);
+
+#[tauri::command]
+fn set_background(on: bool, state: tauri::State<'_, Background>) {
+    *state.0.lock().unwrap() = on;
+}
+
+/// Started by Windows at sign-in: stay in the tray until the user opens the window.
+fn started_hidden() -> bool {
+    std::env::args().any(|a| a == "--hidden")
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
 }
 
 fn start_engine(app: &tauri::AppHandle) {
@@ -120,15 +145,54 @@ async fn tokio_sleep() {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        // a second launch (from the Start menu, say) brings up the running Galpi instead
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
+        // "start at sign-in" adds Galpi to the user's Run list; it starts in the tray
+        .plugin(tauri_plugin_autostart::Builder::new().app_name("Galpi").arg("--hidden").build())
         .manage(Engine::default())
-        .invoke_handler(tauri::generate_handler![engine_info, engine_error])
+        .manage(Background::default())
+        .invoke_handler(tauri::generate_handler![engine_info, engine_error, set_background])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let keep = *window.app_handle().state::<Background>().0.lock().unwrap();
+                if keep {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    // the page tells the user once where Galpi went
+                    let _ = window.emit("galpi://to-tray", ());
+                }
+            }
+        })
         .setup(|app| {
             start_engine(app.handle());
+            let open = MenuItem::with_id(app, "open", "갈피 열기", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "갈피 종료", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("galpi").tooltip("갈피").menu(&menu).show_menu_on_left_click(false);
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.on_menu_event(|app, event| match event.id.as_ref() {
+                "open" => show_main(app),
+                "quit" => app.exit(0),
+                _ => {}
+            })
+            .on_tray_icon_event(|tray, event| {
+                if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                    show_main(tray.app_handle());
+                }
+            })
+            .build(app)?;
+            // the window starts hidden; it is shown unless Windows started Galpi quietly at sign-in
+            if !started_hidden() {
+                show_main(app.handle());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
