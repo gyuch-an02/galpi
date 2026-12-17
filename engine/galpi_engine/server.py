@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import secrets
 from pathlib import Path
 
@@ -165,6 +166,18 @@ def make_app(service, token: str | None = None) -> web.Application:
         body = await request.json()
         return web.json_response(await service.feed_action(request.match_info["pid"], body.get("action", "")))
 
+    async def feed_figures(request):
+        return web.json_response({"figures": await service.feed_figures(request.match_info["pid"])})
+
+    async def feed_figure_file(request):
+        name = request.match_info["name"]
+        if not re.fullmatch(r"\d{2}\.(png|jpg|gif|webp)", name):
+            raise web.HTTPNotFound()
+        path = service.figure_dir(request.match_info["pid"]) / name
+        if not path.exists():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control": "max-age=86400"})
+
     async def folders(_):
         return web.json_response({"folders": service.folders()})
 
@@ -262,6 +275,8 @@ def make_app(service, token: str | None = None) -> web.Application:
     r.add_post("/feed/build", feed_build)
     r.add_put("/feed/keywords", feed_keywords)
     r.add_post("/feed/{pid}", feed_action)
+    r.add_post("/feed/{pid}/figures", feed_figures)
+    r.add_get("/feed/{pid}/figures/{name}", feed_figure_file)
     r.add_get("/folders", folders)
     r.add_post("/folders", folder_create)
     r.add_patch("/folders/{id}", folder_update)

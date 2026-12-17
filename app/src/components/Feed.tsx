@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../engine";
 import { openExternal } from "../lib/open";
-import type { FeedItem, FeedView } from "../types";
+import type { FeedItem, FeedView, FigureInfo } from "../types";
 import { GMark, Icon } from "../ui";
+import { FigureStrip, FigureViewer } from "./Figures";
 
 type Pane = "today" | "later";
 
@@ -38,16 +39,32 @@ function dayLabel(day: string, today: string): { title: string; note: string } {
   return { title, note };
 }
 
+type FigSrc = ((pid: string, file: string) => string) | null;
+
 function FeedCard(props: {
   item: FeedItem;
   pane: Pane;
   busy: boolean;
   onAct: (it: FeedItem, action: "later" | "dismiss" | "undo" | "add") => void;
   onOpen: (it: FeedItem) => void;
+  onFigure: (it: FeedItem, figs: FigureInfo[], i: number) => void;
+  figSrc: FigSrc;
   note?: string;
 }) {
   const { item: p, pane } = props;
   const [open, setOpen] = useState(false);
+  const [figs, setFigs] = useState<FigureInfo[] | undefined>(p.figures);
+  useEffect(() => {
+    if (figs !== undefined || p.state === "dismissed") return;
+    let dead = false;
+    api
+      .feedFigures(p.paperId)
+      .then((r) => !dead && setFigs(r.figures))
+      .catch(() => !dead && setFigs([]));
+    return () => {
+      dead = true;
+    };
+  }, [p.paperId, p.state, figs]);
   if (p.state === "dismissed") {
     return (
       <article className="feed-card gone">
@@ -70,6 +87,9 @@ function FeedCard(props: {
       </div>
       <h2>{p.title}</h2>
       {authorsOf(p) && <p className="authors">{authorsOf(p)}</p>}
+      {figs && figs.length > 0 && props.figSrc && (
+        <FigureStrip figs={figs} src={(f) => props.figSrc!(p.paperId, f.file)} onOpen={(i) => props.onFigure(p, figs, i)} />
+      )}
       {p.hook && <p className="hook">{p.hook}</p>}
       {p.reason && (
         <p className="reason">
@@ -131,7 +151,12 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<{ text: string; undo?: FeedItem } | null>(null);
   const [draft, setDraft] = useState("");
+  const [figSrc, setFigSrc] = useState<FigSrc>(null);
+  const [viewer, setViewer] = useState<{ item: FeedItem; figs: FigureInfo[]; i: number } | null>(null);
   const timer = useRef(0);
+  useEffect(() => {
+    api.figureBase().then((f) => setFigSrc(() => f));
+  }, []);
   const { onCount } = props;
 
   const load = useCallback(async () => {
@@ -362,6 +387,8 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
                     busy={busy === it.paperId}
                     note={notes[it.paperId]}
                     onAct={act}
+                    figSrc={figSrc}
+                    onFigure={(x, figs, i) => setViewer({ item: x, figs, i })}
                     onOpen={(x) => {
                       const sha = x.librarySha || notes[`sha:${x.paperId}`];
                       if (sha) props.onOpenPaper({ sha });
@@ -373,6 +400,15 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
           })}
         </div>
       </main>
+      {viewer && figSrc && (
+        <FigureViewer
+          figs={viewer.figs}
+          start={viewer.i}
+          title={viewer.item.title}
+          src={(f) => figSrc(viewer.item.paperId, f.file)}
+          onClose={() => setViewer(null)}
+        />
+      )}
     </>
   );
 }

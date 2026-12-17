@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 from dataclasses import asdict
 from pathlib import Path
@@ -17,6 +18,8 @@ from .scholar import ScholarError
 from .store import MAP_VERSION, Store
 
 REFS_VERSION = 1  # bump when citation finding changes
+
+log = logging.getLogger("galpi.service")
 
 PAPER_CHAR_LIMIT = 420_000  # about 100k tokens of paper text
 CITE = re.compile(r"\[(s\d{4})\]")
@@ -52,6 +55,9 @@ class Service:
         from .feed import Feed
 
         self.feed = Feed(self)
+        self.figures_dir = store.path.parent / "figures"
+        self._figure_gate = asyncio.Semaphore(1)
+        self._figure_locks: dict[str, asyncio.Lock] = {}
 
     # papers -------------------------------------------------------------------
     def open_paper(self, path: str) -> dict:
@@ -388,6 +394,31 @@ class Service:
         self.store.feed_set_state(pid, "added")
         self.store.feed_patch(pid, {"librarySha": res["added"][0]})
         return {"sha": res["added"][0], "path": str(path), "already": False, "folder": folder}
+
+    async def feed_figures(self, pid: str) -> list[dict]:
+        """Up to ten figures of a feed paper, fetched once and kept on disk."""
+        from . import figures
+
+        lock = self._figure_locks.setdefault(pid, asyncio.Lock())
+        async with lock:
+            rows = {r["paperId"]: r for r in self.store.feed_rows(("new", "later", "dismissed", "added", "expired"))}
+            item = rows.get(pid)
+            if not item:
+                raise ValueError("피드에서 그 논문을 찾지 못했어요.")
+            if isinstance(item.get("figures"), list):
+                return item["figures"]
+            self._need_scholar()
+            async with self._figure_gate:
+                try:
+                    figs = await figures.fetch(await self.scholar.session(), item, self.figure_dir(pid))
+                except Exception as e:  # noqa: BLE001  no figures is an answer, not an error
+                    log.warning("figures for %s failed: %s", pid, e)
+                    figs = []
+            self.store.feed_patch(pid, {"figures": figs})
+            return figs
+
+    def figure_dir(self, pid: str) -> Path:
+        return self.figures_dir / re.sub(r"[^A-Za-z0-9]", "", pid)[:64]
 
     # analysis -----------------------------------------------------------------
     async def analyze(self, sha: str, force: bool = False, model: str = DEFAULT_MODEL) -> dict:

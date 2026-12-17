@@ -95,6 +95,7 @@ def selftest():
 
     from .brain import ClaudeBrain
     from .feed import Feed  # noqa: F401
+    from .figures import fetch  # noqa: F401
     from .refs import find_citations  # noqa: F401
     from .scholar import Scholar  # noqa: F401
 

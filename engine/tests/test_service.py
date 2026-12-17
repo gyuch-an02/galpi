@@ -266,3 +266,20 @@ def test_feed_builds_carries_over_and_expires(service, tmp_path, monkeypatch):
     res = asyncio.run(service.feed_action(v["later"][0]["paperId"], "add"))
     assert not res["already"] and len(service.library()) == 2
     assert sha in {p["sha"] for p in service.library()}
+
+
+def test_arxiv_figure_parser_skips_tables_and_panel_captions():
+    from galpi_engine.figures import _ArxivFigures
+
+    html = """
+    <figure class="ltx_figure"><img src="2406.1v3/a.png"><figcaption>Figure 1: Overview.</figcaption></figure>
+    <figure class="ltx_table"><img src="2406.1v3/t.png"><figcaption>Table 1: Scores.</figcaption></figure>
+    <figure class="ltx_figure">
+      <figure class="ltx_figure ltx_figure_panel"><img src="2406.1v3/b1.png"><figcaption>(a) left</figcaption></figure>
+      <figure class="ltx_figure ltx_figure_panel"><img src="2406.1v3/b2.png"><figcaption>(b) right</figcaption></figure>
+      <figcaption>Figure 2: Two panels.</figcaption>
+    </figure>"""
+    p = _ArxivFigures()
+    p.feed(html)
+    assert [f["imgs"] for f in p.figs] == [["2406.1v3/a.png"], ["2406.1v3/b1.png", "2406.1v3/b2.png"]]
+    assert [" ".join(f["caption"].split()) for f in p.figs] == ["Figure 1: Overview.", "Figure 2: Two panels."]

@@ -1,5 +1,5 @@
 // Talks to the local Galpi engine (a Python program the app starts on 127.0.0.1).
-import type { Analysis, AuthStatus, CitationMarker, FeedView, Folder, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope } from "./types";
 
 export interface EngineInfo {
   port: number;
@@ -85,6 +85,11 @@ export const api = {
   citeExplain: (sha: string, ns: number[], sid: string | null) => call<{ ns: number[]; text: string }>("POST", `/papers/${sha}/cite-explain`, { ns, sid }),
   feed: () => call<FeedView>("GET", "/feed"),
   feedBuild: (force = false) => call<FeedView & { started: boolean }>("POST", "/feed/build", { force }),
+  feedFigures: (pid: string) => call<{ figures: FigureInfo[] }>("POST", `/feed/${pid}/figures`, {}),
+  async figureBase() {
+    const { port, token } = await connect();
+    return (pid: string, file: string) => `http://127.0.0.1:${port}/feed/${encodeURIComponent(pid)}/figures/${file}?token=${encodeURIComponent(token)}`;
+  },
   feedKeywords: (keywords: string[]) => call<{ keywords: string[] }>("PUT", "/feed/keywords", { keywords }),
   feedAction: (pid: string, action: "later" | "dismiss" | "undo" | "add") =>
     call<{ ok?: boolean; sha?: string; path?: string; already?: boolean; folder?: number | null }>("POST", `/feed/${pid}`, { action }),

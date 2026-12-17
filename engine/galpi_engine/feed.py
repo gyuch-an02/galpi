@@ -138,6 +138,13 @@ class Feed:
         try:
             n = await self.build()
             self.status = {"state": "idle", "step": "", "progress": 1.0, "error": None, "added": n}
+            # fetch the new papers' figures in the background, one paper at a time
+            for it in self.store.feed_rows(("new",)):
+                if "figures" not in it:
+                    try:
+                        await self.s.feed_figures(it["paperId"])
+                    except Exception:  # noqa: BLE001
+                        pass
         except ScholarError as e:
             self.status = {"state": "error", "step": "", "progress": 0.0, "error": str(e)}
         except Exception as e:  # noqa: BLE001  the feed must never take the engine down

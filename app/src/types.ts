@@ -169,6 +169,16 @@ export interface FeedItem extends ScholarPaper {
   rank: number;
   state: "new" | "later" | "dismissed" | "added" | "expired";
   librarySha?: string;
+  figures?: FigureInfo[];
+}
+
+/** A figure saved for a feed paper. */
+export interface FigureInfo {
+  file: string;
+  caption: string;
+  w: number;
+  h: number;
+  part: number | null;
 }
 
 export interface FeedView {
