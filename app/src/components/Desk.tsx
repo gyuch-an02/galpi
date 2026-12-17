@@ -1,0 +1,863 @@
+// The desk: the real PDF pages, and everything Galpi lays on them (highlights, the ribbon,
+// cited sentences, terms, the picked sentence with its toolbar and card, translations, focus veil).
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api } from "../engine";
+import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
+import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
+import type { Analysis, Facet, Rect } from "../types";
+import { Icon, IconButton, Menu, Ribbon, useDismiss } from "../ui";
+
+export interface CiteMark {
+  id: string;
+  n: number;
+}
+
+type Card =
+  | { kind: "explain"; ids: string[]; text?: string; error?: string }
+  | { kind: "translate"; ids: string[]; items?: { id: string; ko: string }[]; error?: string };
+
+type TrPanel = { title: string; ids: string[]; items?: Map<string, string>; error?: string };
+
+const GAP = 28;
+const PAD_TOP = 72;
+const PAD_BOTTOM = 48;
+const BAR_W = 376;
+const CARD_W = 408;
+
+function bbox(rects: Rect[]) {
+  return {
+    x0: Math.min(...rects.map((r) => r[1])),
+    y0: Math.min(...rects.map((r) => r[2])),
+    x1: Math.max(...rects.map((r) => r[3])),
+    y1: Math.max(...rects.map((r) => r[4])),
+  };
+}
+
+const marksKey = (sha: string) => `galpi:marks:${sha}`;
+function loadMarks(sha: string): Record<string, Facet> {
+  try {
+    return JSON.parse(localStorage.getItem(marksKey(sha)) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+export function Desk(props: {
+  sha: string;
+  idx: PaperIndex;
+  analysis: Analysis | null;
+  facetsOn: Record<Facet, boolean>;
+  readingSid: string | null;
+  initialSid: string | null;
+  currentSection: string | null;
+  onReading: (sid: string) => void;
+  cites: CiteMark[];
+  jump: { id: string; n: number; read: boolean } | null;
+  pickMode: boolean;
+  onPickSentence: (id: string) => void;
+  onAsk: (ids: string[], question?: string) => void;
+  onSectionSummary: (sectionId: string) => void;
+  sidebarOpen: boolean;
+  onToggleSidebar: () => void;
+}) {
+  const { sha, idx, analysis, facetsOn, readingSid, currentSection, cites, pickMode } = props;
+  const pages = idx.map.pages;
+  const scroller = useRef<HTMLDivElement>(null);
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [scale, setScale] = useState<number | null>(null);
+  const [visible, setVisible] = useState<Set<number>>(new Set([0, 1]));
+  const [pageNo, setPageNo] = useState(0);
+  const [hlAll, setHlAll] = useState(true);
+  const [density, setDensity] = useState<Density>(2);
+  const [hlMenu, setHlMenu] = useState(false);
+  const [trMenu, setTrMenu] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [findAt, setFindAt] = useState(-1);
+  const [sel, setSel] = useState<string[]>([]);
+  const [card, setCard] = useState<Card | null>(null);
+  const [more, setMore] = useState("");
+  const [term, setTerm] = useState<{ i: number; text?: string } | null>(null);
+  const [tr, setTr] = useState<TrPanel | null>(null);
+  const [trHover, setTrHover] = useState<string | null>(null);
+  const [flash, setFlash] = useState<{ id: string; n: number } | null>(null);
+  const [marks, setMarks] = useState<Record<string, Facet>>(() => loadMarks(sha));
+  const ready = useRef(false);
+
+  // ---- load the PDF -------------------------------------------------------
+  useEffect(() => {
+    let dead = false;
+    let loaded: PDFDocumentProxy | null = null;
+    (async () => {
+      try {
+        const d = await loadPdf(await api.fileUrl(sha));
+        if (dead) return void d.loadingTask.destroy();
+        loaded = d;
+        setDoc(d);
+      } catch (e) {
+        if (!dead) setLoadError(`PDF를 열지 못했어요: ${(e as Error).message}`);
+      }
+    })();
+    return () => {
+      dead = true;
+      loaded?.loadingTask.destroy();
+    };
+  }, [sha]);
+
+  // ---- layout ---------------------------------------------------------------
+  const maxW = useMemo(() => Math.max(...pages.map((p) => p[0])), [pages]);
+  useLayoutEffect(() => {
+    if (scale !== null || !scroller.current) return;
+    const w = scroller.current.clientWidth - 48;
+    setScale(Math.min(1.6, Math.max(0.6, w / maxW)));
+  }, [scale, maxW]);
+  const s = scale ?? 1;
+  const offsets = useMemo(() => {
+    const out: number[] = [];
+    let y = PAD_TOP;
+    for (const [, h] of pages) {
+      out.push(y);
+      y += h * s + GAP;
+    }
+    return out;
+  }, [pages, s]);
+
+  const pageAt = useCallback(
+    (y: number) => {
+      let p = 0;
+      for (let i = 0; i < offsets.length; i++) if (offsets[i] <= y) p = i;
+      return p;
+    },
+    [offsets],
+  );
+
+  const scrollToSentence = useCallback(
+    (id: string, frac = 0.3, smooth = true) => {
+      const el = scroller.current;
+      const sent = idx.byId.get(id);
+      if (!el || !sent?.rects.length) return;
+      const r = sent.rects[0];
+      const top = offsets[r[0]] + r[2] * s - el.clientHeight * frac;
+      el.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+    },
+    [idx, offsets, s],
+  );
+
+  // first time: go back to where the user stopped
+  useEffect(() => {
+    if (ready.current || scale === null || !doc) return;
+    if (props.initialSid) scrollToSentence(props.initialSid, 0.3, false);
+    const t = setTimeout(() => (ready.current = true), 300);
+    return () => clearTimeout(t);
+  }, [scale, doc, props.initialSid, scrollToSentence]);
+
+  // keep the reading line in place while zooming
+  const anchor = useRef<{ page: number; pt: number; frac: number } | null>(null);
+  const zoomTo = useCallback(
+    (next: number) => {
+      const el = scroller.current;
+      if (el && scale) {
+        const line = el.scrollTop + el.clientHeight * 0.3;
+        const p = pageAt(line);
+        anchor.current = { page: p, pt: (line - offsets[p]) / scale, frac: 0.3 };
+      }
+      setScale(Math.min(3, Math.max(0.5, Math.round(next * 100) / 100)));
+    },
+    [scale, pageAt, offsets],
+  );
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    const el = scroller.current;
+    if (!a || !el) return;
+    anchor.current = null;
+    el.scrollTop = offsets[a.page] + a.pt * s - el.clientHeight * a.frac;
+  }, [offsets, s]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      zoomTo((scale ?? 1) * (e.deltaY < 0 ? 1.08 : 1 / 1.08));
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [zoomTo, scale]);
+
+  // ---- scrolling: visible pages, page number, reading position ----------------
+  const saveTimer = useRef<number>(0);
+  const jumping = useRef(false);
+  const onReadingRef = useRef(props.onReading);
+  onReadingRef.current = props.onReading;
+  const onScroll = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const top = el.scrollTop;
+    const bottom = top + el.clientHeight;
+    const vis = new Set<number>();
+    pages.forEach(([, h], i) => {
+      const a = offsets[i];
+      const b = a + h * s;
+      if (b > top - 900 && a < bottom + 900) vis.add(i);
+    });
+    setVisible((old) => (old.size === vis.size && [...vis].every((v) => old.has(v)) ? old : vis));
+    const line = top + el.clientHeight * 0.3;
+    const p = pageAt(line);
+    setPageNo(p);
+    if (!ready.current) return;
+    const ptY = (line - offsets[p]) / s;
+    const cands = (idx.byPage[p] ?? []).filter((x) => isReadable(x));
+    let pick = cands[cands.length - 1];
+    for (const c of cands) {
+      const rs = rectsOn(c.rects, p);
+      if (rs.length && Math.max(...rs.map((r) => r[4])) >= ptY) {
+        pick = c;
+        break;
+      }
+    }
+    // On a page, the ribbon only moves forward: with two columns the line on screen cannot tell
+    // which column is being read, so going back up to the top of the next column keeps the mark.
+    // Moving to an earlier page, or jumping there, moves it back.
+    const cur = readingSid ? idx.byId.get(readingSid) : null;
+    if (jumping.current) return window.clearTimeout(saveTimer.current);
+    if (pick && cur && cur.rects[0]?.[0] === p && (idx.order.get(pick.id) ?? 0) < (idx.order.get(cur.id) ?? 0)) return;
+    if (pick && pick.id !== readingSid) {
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => onReadingRef.current(pick.id), 250);
+    }
+  }, [pages, offsets, s, pageAt, idx, readingSid]);
+  useEffect(() => {
+    onScroll();
+  }, [offsets, onScroll]);
+
+  // ---- jumps from the sidebar and the chat --------------------------------------
+  useEffect(() => {
+    if (!props.jump) return;
+    // a jump from the contents moves the bookmark; a look at a cited sentence does not
+    jumping.current = true;
+    window.clearTimeout(saveTimer.current);
+    if (props.jump.read) onReadingRef.current(props.jump.id);
+    scrollToSentence(props.jump.id, 0.3);
+    setFlash({ id: props.jump.id, n: props.jump.n });
+    const t = setTimeout(() => setFlash(null), 1700);
+    const u = setTimeout(() => (jumping.current = false), 1000);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(u);
+      jumping.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.jump, scrollToSentence]);
+
+  // ---- selection ----------------------------------------------------------------
+  const clearSel = useCallback(() => {
+    setSel([]);
+    setCard(null);
+    setMore("");
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        clearSel();
+        setTerm(null);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFinding(true);
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) {
+        e.preventDefault();
+        zoomTo(s + 0.1);
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === "-") {
+        e.preventDefault();
+        zoomTo(s - 0.1);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [clearSel, zoomTo, s]);
+
+  const onPageClick = (page: number, e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button, input, .pcard, .term-pop, .pickbar")) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const hit = hitTest(idx, page, (e.clientX - box.left) / s, (e.clientY - box.top) / s);
+    setTerm(null);
+    if (!hit) return clearSel();
+    if (pickMode) return props.onPickSentence(hit.id);
+    if (e.shiftKey && sel.length) setSel(range(idx, sel[0], hit.id));
+    else setSel(sel.length === 1 && sel[0] === hit.id ? [] : [hit.id]);
+    setCard(null);
+    setMore("");
+  };
+
+  const runCard = async (kind: Card["kind"]) => {
+    const ids = sel;
+    if (kind === "explain") {
+      setCard({ kind, ids });
+      try {
+        const r = await api.explain(sha, ids);
+        setCard((c) => (c && c.ids === ids ? { kind, ids, text: r.text } : c));
+      } catch (e) {
+        setCard((c) => (c && c.ids === ids ? { kind, ids, error: (e as Error).message } : c));
+      }
+    } else {
+      setCard({ kind, ids });
+      try {
+        const r = await api.translate(sha, ids);
+        setCard((c) => (c && c.ids === ids ? { kind, ids, items: r.items } : c));
+      } catch (e) {
+        setCard((c) => (c && c.ids === ids ? { kind, ids, error: (e as Error).message } : c));
+      }
+    }
+  };
+
+  const setMark = (f: Facet) => {
+    setMarks((m) => {
+      const next = { ...m };
+      const same = sel.every((id) => m[id] === f);
+      for (const id of sel) {
+        if (same) delete next[id];
+        else next[id] = f;
+      }
+      localStorage.setItem(marksKey(sha), JSON.stringify(next));
+      return next;
+    });
+  };
+
+  // ---- translation of a section or a page -----------------------------------------------
+  const translateIds = async (title: string, ids: string[]) => {
+    setTrMenu(false);
+    if (!ids.length) return;
+    setTr({ title, ids });
+    try {
+      const r = await api.translate(sha, ids);
+      setTr((t) => (t && t.ids === ids ? { ...t, items: new Map(r.items.map((x) => [x.id, x.ko])) } : t));
+    } catch (e) {
+      setTr((t) => (t && t.ids === ids ? { ...t, error: (e as Error).message } : t));
+    }
+  };
+
+  // ---- search ---------------------------------------------------------------------
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return idx.map.sentences.filter((x) => x.text.toLowerCase().includes(q)).map((x) => x.id);
+  }, [query, idx]);
+  useEffect(() => setFindAt(-1), [query]);
+  const goFind = (d: number) => {
+    if (!matches.length) return;
+    const i = findAt < 0 ? (d < 0 ? matches.length - 1 : 0) : (findAt + d + matches.length) % matches.length;
+    setFindAt(i);
+    scrollToSentence(matches[i], 0.35);
+  };
+
+  // ---- what goes on each page ---------------------------------------------------------
+  const hl = visibleHighlights(analysis, facetsOn, density, hlAll);
+  const hlById = new Map(hl.map((h) => [h.id, h.facet]));
+  for (const [id, f] of Object.entries(marks)) if (facetsOn[f]) hlById.set(id, f);
+  const citeById = new Map(cites.map((c) => [c.id, c.n]));
+  const matchSet = new Set(matches);
+  const selSet = new Set(sel);
+  const inFocus = (id: string) => !focus || idx.sectionOf.get(id) === currentSection;
+  const readingSent = readingSid ? idx.byId.get(readingSid) : null;
+  const curHeading = currentSection ? idx.byId.get(currentSection) : null;
+
+  const selFirst = sel.length ? idx.byId.get(sel[0]) : null;
+  const selLast = sel.length ? idx.byId.get(sel[sel.length - 1]) : null;
+
+  const layer = (p: number) => {
+    const [pw] = pages[p];
+    const out: React.ReactNode[] = [];
+    const sents = idx.byPage[p] ?? [];
+    for (const x of sents) {
+      const rs = rectsOn(x.rects, p);
+      const f = hlById.get(x.id);
+      const cite = citeById.get(x.id);
+      const strong = cite !== undefined || trHover === x.id;
+      if (focus && !inFocus(x.id)) {
+        boxesOnPage(rs, p, s, 2).forEach((b, i) => out.push(<div key={`v${x.id}${i}`} className="veil" style={b} />));
+        continue;
+      }
+      if (f && f !== "limitation") {
+        boxesOnPage(rs, p, s, 0).forEach((b, i) =>
+          out.push(
+            <div
+              key={`h${x.id}${i}`}
+              className={`mark ${FACET_CLASS[f]}`}
+              style={{ left: b.left - 1.5, top: b.top + 0.5, width: b.width + 3, height: b.height, opacity: strong ? 0.78 : 0.45 }}
+            />,
+          ),
+        );
+      } else if (strong) {
+        boxesOnPage(rs, p, s, 0).forEach((b, i) => out.push(<div key={`c${x.id}${i}`} className="mark cite" style={{ left: b.left - 1.5, top: b.top + 0.5, width: b.width + 3, height: b.height }} />));
+      }
+      if (f === "limitation") {
+        boxesOnPage(rs, p, s, 0).forEach((b, i) => out.push(<div key={`l${x.id}${i}`} className="underline lim" style={{ left: b.left, top: b.top + b.height - 0.5, width: b.width }} />));
+      }
+      if (matchSet.has(x.id)) {
+        boxesOnPage(rs, p, s, 1).forEach((b, i) => out.push(<div key={`f${x.id}${i}`} className="mark find" style={{ ...b, opacity: matches[findAt] === x.id ? 1 : 0.45 }} />));
+      }
+      if (flash?.id === x.id) {
+        boxesOnPage(rs, p, s, 1).forEach((b, i) => out.push(<div key={`fl${flash.n}${x.id}${i}`} className="mark flash" style={b} />));
+      }
+      if (selSet.has(x.id)) {
+        boxesOnPage(rs, p, s, 0).forEach((b, i) => out.push(<div key={`s${x.id}${i}`} className="sel" style={{ left: b.left - 1, top: b.top, width: b.width + 2, height: b.height + 1 }} />));
+      }
+      if (cite !== undefined && rs.length && x.rects[0][0] === p) {
+        const bb = bbox(rs);
+        out.push(
+          <span key={`b${x.id}`} className="cite-badge" style={{ left: Math.min(bb.x1 * s + 3, pw * s - 20), top: rs[0][2] * s - 2 }} aria-hidden="true">
+            {cite}
+          </span>,
+        );
+      }
+    }
+    // terms
+    analysis?.terms.forEach((t, i) => {
+      if (!inFocus(t.id)) return;
+      for (const b of boxesOnPage(t.rects ?? [], p, s, 0)) {
+        out.push(
+          <button
+            key={`t${i}${b.left}`}
+            type="button"
+            className="term-hit"
+            aria-label={`${t.term} 뜻 보기`}
+            style={{ left: b.left, top: b.top, width: b.width, height: b.height + 1 }}
+            onClick={async (e) => {
+              e.stopPropagation();
+              clearSel();
+              setTerm({ i, text: t.definition || undefined });
+              if (!t.definition) {
+                try {
+                  const r = await api.define(sha, t.term, t.id);
+                  setTerm((cur) => (cur && cur.i === i ? { i, text: r.text } : cur));
+                } catch (err) {
+                  setTerm((cur) => (cur && cur.i === i ? { i, text: (err as Error).message } : cur));
+                }
+              }
+            }}
+          />,
+        );
+      }
+    });
+    // section summary button next to the heading being read
+    if (curHeading && analysis) {
+      const rs = rectsOn(curHeading.rects, p);
+      if (rs.length) {
+        const bb = bbox(rs);
+        // after the heading if that spot is free (a run-in heading has text right after it), else before it, else above it
+        const size = 24 / s;
+        const spots = [
+          { x: bb.x1 + 6 / s, y: bb.y0 - 5 / s },
+          { x: bb.x0 - size - 6 / s, y: bb.y0 - 5 / s },
+          { x: bb.x0, y: bb.y0 - size - 4 / s },
+        ];
+        const free = (c: { x: number; y: number }) =>
+          c.x >= 0 &&
+          c.x + size <= pw &&
+          !sents.some(
+            (o) => o.id !== curHeading.id && rectsOn(o.rects, p).some((r) => r[1] < c.x + size && r[3] > c.x && r[2] < c.y + size && r[4] > c.y),
+          );
+        const spot = spots.find(free) ?? spots[0];
+        out.push(
+          <button
+            key="spark"
+            type="button"
+            className="sec-spark"
+            aria-label="이 절 요약 보기"
+            title="이 절 요약 보기"
+            style={{ left: Math.min(spot.x * s, pw * s - 28), top: spot.y * s }}
+            onClick={(e) => {
+              e.stopPropagation();
+              props.onSectionSummary(curHeading.id);
+            }}
+          >
+            <Icon name="sparkle" size={16} />
+          </button>,
+        );
+      }
+    }
+    // the ribbon runs down the right margin to the line being read
+    if (readingSent && !focus) {
+      const rs = rectsOn(readingSent.rects, p);
+      if (rs.length) {
+        const end = Math.max(...rs.map((r) => r[4])) * s + 6;
+        out.push(
+          <div key="ribbon" className="page-ribbon" role="img" aria-label="여기까지 읽음" style={{ left: (pw - 18) * s }}>
+            <Ribbon w={7} h={Math.round(end + 10)} />
+          </div>,
+        );
+      }
+    }
+    return out;
+  };
+
+  const pickUi = (p: number) => {
+    if (!selFirst || !selLast) return null;
+    const out: React.ReactNode[] = [];
+    const [pw] = pages[p];
+    const firstRs = rectsOn(selFirst.rects, p);
+    if (firstRs.length && selFirst.rects[0][0] === p) {
+      const bb = bbox(sel.flatMap((id) => rectsOn(idx.byId.get(id)?.rects ?? [], p)));
+      const left = Math.max(8, Math.min(bb.x1 * s - BAR_W, pw * s - BAR_W - 8));
+      const top = Math.max(8, firstRs[0][2] * s - 50);
+      out.push(
+        <div key="bar" className="pickbar" role="toolbar" aria-label="고른 문장" style={{ left, top }} onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="item" onClick={() => runCard("explain")}>
+            <Icon name="sparkle" size={16} />
+            풀어 쓰기
+          </button>
+          <button type="button" className="item" onClick={() => runCard("translate")}>
+            <Icon name="translate" size={16} />
+            번역
+          </button>
+          <button
+            type="button"
+            className="item"
+            onClick={() => {
+              props.onAsk(sel);
+              clearSel();
+            }}
+          >
+            <Icon name="chat" size={16} />
+            묻기
+          </button>
+          <span className="sep" aria-hidden="true" />
+          {(["result", "method", "novelty"] as Facet[]).map((f) => (
+            <button key={f} type="button" className="dot" aria-label={`${{ result: "결과", method: "방법", novelty: "새로운 점" }[f as "result"]} 형광펜`} onClick={() => setMark(f)}>
+              <span style={{ background: `var(--${FACET_CLASS[f]})` }} />
+            </button>
+          ))}
+          <span className="sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="item"
+            aria-label="복사"
+            title="복사"
+            style={{ width: 32, padding: 0, justifyContent: "center" }}
+            onClick={() => navigator.clipboard?.writeText(textOf(idx, sel))}
+          >
+            <Icon name="copy" size={16} />
+          </button>
+        </div>,
+      );
+    }
+    const lastRs = rectsOn(selLast.rects, p);
+    const lastPage = selLast.rects[selLast.rects.length - 1]?.[0];
+    if (card && lastRs.length && lastPage === p) {
+      const bb = bbox(sel.flatMap((id) => rectsOn(idx.byId.get(id)?.rects ?? [], p)));
+      const left = Math.max(8, Math.min(bb.x1 * s - CARD_W, pw * s - CARD_W - 8));
+      const top = Math.max(...lastRs.map((r) => r[4])) * s + 12;
+      const title = card.kind === "explain" ? "풀어 쓰기" : "번역";
+      const send = () => {
+        if (!more.trim()) return;
+        props.onAsk(card.ids, more.trim());
+        clearSel();
+      };
+      out.push(
+        <section key="card" className="pcard" aria-label={title} style={{ left, top }} onClick={(e) => e.stopPropagation()}>
+          <div className="head">
+            <h3>
+              <span className="spark">
+                <Icon name={card.kind === "explain" ? "sparkle" : "translate"} size={16} />
+              </span>
+              {title}
+            </h3>
+            <div style={{ display: "flex", gap: 2 }}>
+              <IconButton
+                icon="panel_right"
+                label="대화로 옮기기"
+                size="sm"
+                onClick={() => {
+                  props.onAsk(card.ids);
+                  clearSel();
+                }}
+              />
+              <IconButton icon="dismiss" label="닫기" size="sm" onClick={() => setCard(null)} />
+            </div>
+          </div>
+          {card.error ? (
+            <p className="text" style={{ color: "var(--warn)" }}>{card.error}</p>
+          ) : card.kind === "explain" ? (
+            card.text ? <p className="text">{card.text}</p> : <p className="text wait">풀어 쓰는 중이에요</p>
+          ) : card.items ? (
+            <p className="text">{card.items.map((x) => x.ko).join(" ")}</p>
+          ) : (
+            <p className="text wait">번역하는 중이에요</p>
+          )}
+          <div className="more">
+            <label htmlFor="more-q" className="sr-only">
+              이 문장에 대해 더 묻기
+            </label>
+            <input
+              id="more-q"
+              placeholder="이 문장에 대해 더 묻기"
+              value={more}
+              onChange={(e) => setMore(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && send()}
+            />
+            <button type="button" className="send" aria-label="보내기" disabled={!more.trim()} onClick={send}>
+              <Icon name="arrow_up" size={14} />
+            </button>
+          </div>
+        </section>,
+      );
+    }
+    return out;
+  };
+
+  const termUi = (p: number) => {
+    if (!term || !analysis) return null;
+    const t = analysis.terms[term.i];
+    const r = t?.rects?.find((x) => x[0] === p);
+    if (!t || !r) return null;
+    const [pw] = pages[p];
+    return (
+      <TermPop
+        key="term"
+        left={Math.max(8, Math.min(r[1] * s, pw * s - 308))}
+        top={r[4] * s + 8}
+        term={t.term}
+        text={term.text}
+        onClose={() => setTerm(null)}
+      />
+    );
+  };
+
+  const sectionIds = (secId: string | null) => (secId ? (idx.sectionSentences.get(secId) ?? []).filter((id) => isReadable(idx.byId.get(id)!)) : []);
+  const pageIds = (p: number) => idx.map.sentences.filter((x) => isReadable(x) && x.rects[0]?.[0] === p).map((x) => x.id);
+  const curSecTitle = currentSection ? idx.sectionById.get(currentSection)?.title : null;
+
+  return (
+    <main className="desk" aria-label="논문">
+      <div className="dtool" role="toolbar" aria-label="보기 도구">
+        <IconButton icon="panel_left" label={props.sidebarOpen ? "목차 접기" : "목차 펴기"} onClick={props.onToggleSidebar} />
+        <span className="sep" aria-hidden="true" />
+        <IconButton icon="zoom_out" label="축소" onClick={() => zoomTo(s - 0.1)} />
+        <button type="button" className="num" style={{ minWidth: 46 }} title="폭에 맞추기" onClick={() => setScale(null)}>
+          {Math.round(s * 100)}%
+        </button>
+        <IconButton icon="zoom_in" label="확대" onClick={() => zoomTo(s + 0.1)} />
+        <span className="sep" aria-hidden="true" />
+        <span className="num" style={{ minWidth: 52 }} aria-label={`${pages.length}쪽 중 ${pageNo + 1}쪽`}>
+          {pageNo + 1} / {pages.length}
+        </span>
+        <span className="sep" aria-hidden="true" />
+        {finding ? (
+          <div className="find">
+            <label htmlFor="find-q" className="sr-only">
+              논문에서 찾기
+            </label>
+            <input
+              id="find-q"
+              autoFocus
+              placeholder="논문에서 찾기"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) goFind(e.shiftKey ? -1 : 1);
+                if (e.key === "Escape") {
+                  setFinding(false);
+                  setQuery("");
+                }
+              }}
+            />
+            <span className="count">{query.trim().length >= 2 ? (matches.length ? (findAt < 0 ? `${matches.length}곳` : `${findAt + 1}/${matches.length}`) : "없음") : ""}</span>
+            <IconButton icon="chevron_up" label="이전" size="sm" disabled={!matches.length} onClick={() => goFind(-1)} />
+            <IconButton icon="chevron_down" label="다음" size="sm" disabled={!matches.length} onClick={() => goFind(1)} />
+            <IconButton
+              icon="dismiss"
+              label="찾기 닫기"
+              size="sm"
+              onClick={() => {
+                setFinding(false);
+                setQuery("");
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            <div style={{ position: "relative" }}>
+              <button type="button" className="tog" aria-pressed={hlAll} aria-expanded={hlMenu} onClick={() => setHlMenu((v) => !v)}>
+                <Icon name="highlight" size={18} />
+                하이라이트
+                <span className="caret">
+                  <Icon name="chevron_down" size={12} />
+                </span>
+              </button>
+              <Menu open={hlMenu} onClose={() => setHlMenu(false)} label="하이라이트" className="below">
+                <button type="button" role="menuitemcheckbox" aria-checked={hlAll} onClick={() => setHlAll((v) => !v)}>
+                  <span style={{ width: 16, display: "flex" }}>{hlAll && <Icon name="checkmark" size={16} />}</span>
+                  하이라이트 보이기
+                </button>
+                <div className="seg" role="radiogroup" aria-label="하이라이트 양" style={{ margin: "4px 4px 2px" }}>
+                  {(
+                    [
+                      [1, "적게"],
+                      [2, "보통"],
+                      [3, "많이"],
+                    ] as const
+                  ).map(([d, l]) => (
+                    <button
+                      key={d}
+                      type="button"
+                      role="radio"
+                      aria-checked={density === d}
+                      onClick={() => {
+                        setDensity(d);
+                        setHlAll(true);
+                      }}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </Menu>
+            </div>
+            <div style={{ position: "relative" }}>
+              <button type="button" className="tog" aria-pressed={!!tr} aria-expanded={trMenu} onClick={() => setTrMenu((v) => !v)}>
+                <Icon name="translate" size={18} />
+                번역
+              </button>
+              <Menu open={trMenu} onClose={() => setTrMenu(false)} label="번역" className="below">
+                {sel.length > 0 && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTrMenu(false);
+                      runCard("translate");
+                    }}
+                  >
+                    고른 문장 번역
+                  </button>
+                )}
+                <button type="button" role="menuitem" disabled={!currentSection} onClick={() => translateIds(curSecTitle ? `${curSecTitle} 번역` : "이 절 번역", sectionIds(currentSection))}>
+                  지금 읽는 절 번역
+                </button>
+                <button type="button" role="menuitem" onClick={() => translateIds(`${pageNo + 1}쪽 번역`, pageIds(pageNo))}>
+                  이 쪽 번역
+                </button>
+                {tr && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTr(null);
+                      setTrMenu(false);
+                    }}
+                  >
+                    번역 닫고 원문만 보기
+                  </button>
+                )}
+              </Menu>
+            </div>
+            <button type="button" className="tog" aria-pressed={focus} disabled={!currentSection} onClick={() => setFocus((v) => !v)}>
+              <Icon name="eye_tracking" size={18} />
+              집중
+            </button>
+            <span className="sep" aria-hidden="true" />
+            <IconButton icon="search" label="찾기" onClick={() => setFinding(true)} />
+          </>
+        )}
+      </div>
+
+      <div className="scroller" ref={scroller} onScroll={onScroll}>
+        {scale !== null && (
+          <div className="pages">
+            {pages.map(([pw, ph], p) => (
+              <div key={p} className="page" style={{ width: pw * s, height: ph * s }}>
+                <PageCanvas doc={doc} page={p} scale={s} active={visible.has(p)} />
+                {visible.has(p) && (
+                  <div className={`layer ${pickMode ? "pick" : ""}`} onClick={(e) => onPageClick(p, e)}>
+                    {layer(p)}
+                    {pickUi(p)}
+                    {termUi(p)}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={{ height: PAD_BOTTOM }} />
+      </div>
+
+      {tr && (
+        <section className="trpanel" aria-label={tr.title}>
+          <div className="head">
+            <h3>{tr.title}</h3>
+            <IconButton icon="dismiss" label="번역 닫기" size="sm" onClick={() => setTr(null)} />
+          </div>
+          {tr.error && <p className="wait" style={{ color: "var(--warn)" }}>{tr.error}</p>}
+          {!tr.items && !tr.error && <p className="wait">번역하는 중이에요</p>}
+          {tr.items && (
+            <ol>
+              {tr.ids.map((id) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    onMouseEnter={() => setTrHover(id)}
+                    onMouseLeave={() => setTrHover(null)}
+                    onFocus={() => setTrHover(id)}
+                    onBlur={() => setTrHover(null)}
+                    onClick={() => scrollToSentence(id, 0.35)}
+                  >
+                    {tr.items?.get(id) ?? idx.byId.get(id)?.text}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
+      )}
+
+      {!doc && !loadError && <div className="loading">논문을 펼치는 중이에요</div>}
+      {loadError && (
+        <div className="loading" style={{ color: "var(--warn)" }}>
+          {loadError}
+        </div>
+      )}
+    </main>
+  );
+}
+
+function PageCanvas({ doc, page, scale, active }: { doc: PDFDocumentProxy | null; page: number; scale: number; active: boolean }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const done = useRef<number | null>(null);
+  useEffect(() => {
+    if (!doc || !active || !ref.current || done.current === scale) return;
+    let task: { cancel: () => void } | null = null;
+    let dead = false;
+    const t = setTimeout(async () => {
+      try {
+        const r = await renderPage(doc, page, ref.current!, scale);
+        if (dead) return r.task.cancel();
+        task = r.task;
+        await r.task.promise;
+        done.current = scale;
+      } catch {
+        /* cancelled */
+      }
+    }, 40);
+    return () => {
+      dead = true;
+      clearTimeout(t);
+      task?.cancel();
+    };
+  }, [doc, page, scale, active]);
+  return <canvas ref={ref} aria-label={`${page + 1}쪽`} role="img" />;
+}
+
+function TermPop({ left, top, term, text, onClose }: { left: number; top: number; term: string; text?: string; onClose: () => void }) {
+  const ref = useDismiss(true, onClose);
+  return (
+    <div ref={ref} className="term-pop" role="dialog" aria-label={term} style={{ left, top }} onClick={(e) => e.stopPropagation()}>
+      <h3>{term}</h3>
+      <p>{text ?? "뜻을 찾는 중이에요"}</p>
+    </div>
+  );
+}

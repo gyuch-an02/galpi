@@ -11,7 +11,15 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 export type { PDFDocumentProxy };
 
 export async function loadPdf(url: string): Promise<PDFDocumentProxy> {
-  return pdfjs.getDocument({ url }).promise;
+  const base = new URL("pdfjs/", document.baseURI).href;
+  return pdfjs.getDocument({
+    url,
+    cMapUrl: base + "cmaps/",
+    cMapPacked: true,
+    standardFontDataUrl: base + "standard_fonts/",
+    wasmUrl: base + "wasm/",
+    iccUrl: base + "iccs/",
+  }).promise;
 }
 
 /** Render one page into a canvas sized for the screen's pixel density. */

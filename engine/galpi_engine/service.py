@@ -43,6 +43,7 @@ class Service:
         self._maps[sha] = _from_dict(m)
         return {
             "sha": sha,
+            "path": str(p),
             "map": m,
             "analysis": json.loads(row["analysis_json"]) if row and row["analysis_json"] else None,
             "reading": row["reading_sid"] if row else None,

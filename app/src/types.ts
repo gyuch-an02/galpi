@@ -54,6 +54,7 @@ export interface Scope {
 
 export interface OpenedPaper {
   sha: string;
+  path: string;
   map: PaperMap;
   analysis: Analysis | null;
   reading: string | null;

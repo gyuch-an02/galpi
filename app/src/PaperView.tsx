@@ -1,0 +1,231 @@
+// One open paper: the sidebar, the desk and the assistant, and the state they share.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, chat } from "./engine";
+import { buildIndex } from "./paper";
+import type { Analysis, Facet, Message, OpenedPaper, Scope } from "./types";
+import { Sidebar } from "./components/Sidebar";
+import { Desk, type CiteMark } from "./components/Desk";
+import { Assistant, type AskScope } from "./components/Assistant";
+
+const ALL_ON: Record<Facet, boolean> = { result: true, method: true, novelty: true, limitation: true };
+
+function loadPref<T>(key: string, fallback: T): T {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? (JSON.parse(v) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function PaperView(props: { opened: OpenedPaper; loggedIn: boolean; onAuthProblem: () => void; footer: React.ReactNode }) {
+  const { opened, loggedIn } = props;
+  const sha = opened.sha;
+  const idx = useMemo(() => buildIndex(opened.map), [opened.map]);
+
+  const [analysis, setAnalysis] = useState<Analysis | null>(opened.analysis);
+  const [analysisState, setAnalysisState] = useState<"idle" | "loading" | "ready" | "error">(opened.analysis ? "ready" : "idle");
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+  const [readingSid, setReadingSid] = useState<string | null>(opened.reading);
+  const [facetsOn, setFacetsOn] = useState<Record<Facet, boolean>>(() => loadPref("galpi:facets", ALL_ON));
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [hoverCite, setHoverCite] = useState<CiteMark | null>(null);
+  const [jump, setJump] = useState<{ id: string; n: number; read: boolean } | null>(null);
+  const [pickMode, setPickMode] = useState(false);
+  const [scope, setScope] = useState<AskScope>({ kind: "auto" });
+  const [tab, setTab] = useState<"요약" | "대화">(opened.messages.length ? "대화" : "요약");
+  const [sectionSummary, setSectionSummary] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>(opened.messages);
+  const [busy, setBusy] = useState(false);
+  const [model, setModelState] = useState<string>(() => loadPref("galpi:model", "sonnet"));
+  const draftRef = useRef<((text: string) => void) | null>(null);
+  const tempId = useRef(-1);
+
+  const currentSection = readingSid ? idx.sectionOf.get(readingSid) ?? null : null;
+
+  const setModel = (m: string) => {
+    setModelState(m);
+    localStorage.setItem("galpi:model", JSON.stringify(m));
+  };
+
+  // ---- analysis --------------------------------------------------------------
+  const analyze = useCallback(
+    async (force = false) => {
+      setAnalysisState("loading");
+      setAnalysisError(null);
+      try {
+        const a = await api.analyze(sha, force);
+        setAnalysis(a);
+        setAnalysisState("ready");
+      } catch (e) {
+        const err = e as Error & { kind?: string };
+        setAnalysisError(err.message);
+        setAnalysisState("error");
+        if (err.kind === "auth" || err.kind === "missing_cli") props.onAuthProblem();
+      }
+    },
+    [sha, props],
+  );
+  useEffect(() => {
+    if (loggedIn && analysisState === "idle") analyze(false);
+  }, [loggedIn, analysisState, analyze]);
+
+  // ---- reading position -------------------------------------------------------
+  const saveTimer = useRef(0);
+  const onReading = useCallback(
+    (sid: string) => {
+      setReadingSid(sid);
+      window.clearTimeout(saveTimer.current);
+      saveTimer.current = window.setTimeout(() => api.reading(sha, sid).catch(() => {}), 1200);
+    },
+    [sha],
+  );
+
+  // ---- asking -------------------------------------------------------------------
+  const apiScope = (s: AskScope): Scope | undefined => {
+    if (s.kind === "auto") return currentSection ? { section: currentSection } : undefined;
+    if (s.kind === "section") return { section: s.id };
+    if (s.kind === "sentences") return { sentences: s.ids };
+    return undefined;
+  };
+
+  const send = useCallback(
+    async (question: string, sc: AskScope = scope) => {
+      if (busy) return;
+      setBusy(true);
+      setTab("대화");
+      const scopeObj = apiScope(sc);
+      const userMsg: Message = { id: tempId.current--, role: "user", content: question, meta: { scope: scopeObj } };
+      const aid = tempId.current--;
+      setMessages((m) => [...m, userMsg, { id: aid, role: "assistant", content: "", meta: {}, pending: true }]);
+      const patch = (fn: (m: Message) => Message) => setMessages((list) => list.map((x) => (x.id === aid ? fn(x) : x)));
+      try {
+        for await (const ev of chat(sha, question, scopeObj, model)) {
+          if (ev.type === "delta") patch((m) => ({ ...m, content: m.content + ev.text }));
+          else if (ev.type === "done") patch(() => ({ id: ev.id, role: "assistant", content: ev.text, meta: { cites: ev.cites, followups: ev.followups, model } }));
+          else if (ev.type === "error") {
+            patch((m) => ({ ...m, pending: false, error: ev.message }));
+            if (ev.kind === "auth" || ev.kind === "missing_cli") props.onAuthProblem();
+          }
+        }
+      } catch (e) {
+        patch((m) => ({ ...m, pending: false, error: (e as Error).message }));
+      } finally {
+        patch((m) => ({ ...m, pending: false }));
+        setBusy(false);
+        if (sc.kind === "sentences") setScope({ kind: "auto" });
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [busy, scope, sha, model, currentSection],
+  );
+
+  const retryLast = () => {
+    const lastUser = [...messages].reverse().find((m) => m.role === "user");
+    if (!lastUser) return;
+    const s = lastUser.meta.scope;
+    send(lastUser.content, s?.sentences ? { kind: "sentences", ids: s.sentences } : s?.section ? { kind: "section", id: s.section } : { kind: "none" });
+  };
+
+  const onAsk = (ids: string[], question?: string) => {
+    const sc: AskScope = { kind: "sentences", ids };
+    setScope(sc);
+    setPickMode(false);
+    if (question) send(question, sc);
+    else {
+      setTab("대화");
+      draftRef.current?.("");
+    }
+  };
+
+  const onPickSentence = (id: string) => {
+    setScope((s) => {
+      const ids = s.kind === "sentences" ? s.ids : [];
+      const next = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id].sort((a, b) => (idx.order.get(a) ?? 0) - (idx.order.get(b) ?? 0));
+      return next.length ? { kind: "sentences", ids: next } : { kind: "none" };
+    });
+  };
+
+  const jumpTo = (id: string, read = true) => setJump((j) => ({ id, n: (j?.n ?? 0) + 1, read }));
+
+  // cited sentences marked on the page while the pointer is on a citation, or while picking sentences
+  const cites: CiteMark[] = hoverCite ? [hoverCite] : scope.kind === "sentences" && pickMode ? scope.ids.map((id, i) => ({ id, n: i + 1 })) : [];
+
+  return (
+    <div className={`body ${sidebarOpen ? "" : "no-side"}`}>
+      {sidebarOpen && (
+        <Sidebar
+          idx={idx}
+          analysis={analysis}
+          analysisState={analysisState}
+          readingSid={readingSid}
+          currentSection={currentSection}
+          facetsOn={facetsOn}
+          onToggleFacet={(f) =>
+            setFacetsOn((o) => {
+              const n = { ...o, [f]: !o[f] };
+              localStorage.setItem("galpi:facets", JSON.stringify(n));
+              return n;
+            })
+          }
+          onJumpSentence={jumpTo}
+          footer={props.footer}
+        />
+      )}
+      <Desk
+        sha={sha}
+        idx={idx}
+        analysis={analysis}
+        facetsOn={facetsOn}
+        readingSid={readingSid}
+        initialSid={opened.reading}
+        currentSection={currentSection}
+        onReading={onReading}
+        cites={cites}
+        jump={jump}
+        pickMode={pickMode}
+        onPickSentence={onPickSentence}
+        onAsk={onAsk}
+        onSectionSummary={(id) => {
+          setSectionSummary(id);
+          setTab("요약");
+        }}
+        sidebarOpen={sidebarOpen}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+      />
+      <Assistant
+        idx={idx}
+        analysis={analysis}
+        analysisState={analysisState}
+        analysisError={analysisError}
+        loggedIn={loggedIn}
+        onRetryAnalysis={() => analyze(true)}
+        tab={tab}
+        setTab={setTab}
+        sectionSummary={sectionSummary}
+        onCloseSectionSummary={() => setSectionSummary(null)}
+        messages={messages}
+        busy={busy}
+        onSend={(q) => send(q)}
+        onRetryLast={retryLast}
+        onClearChat={async () => {
+          await api.clearChat(sha).catch(() => {});
+          setMessages([]);
+        }}
+        scope={scope}
+        setScope={setScope}
+        currentSection={currentSection}
+        pickMode={pickMode}
+        setPickMode={(v) => {
+          setPickMode(v);
+          if (v) setScope((s) => (s.kind === "sentences" ? s : { kind: "none" }));
+        }}
+        model={model}
+        setModel={setModel}
+        onCiteHover={setHoverCite}
+        onCiteClick={(id) => jumpTo(id, false)}
+        draftRef={draftRef}
+      />
+    </div>
+  );
+}

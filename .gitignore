@@ -11,3 +11,4 @@ app/src-tauri/binaries/galpi-engine-*
 *.key
 *.key.pub
 .env
+app/public/pdfjs/

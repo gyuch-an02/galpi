@@ -1,0 +1,77 @@
+import { isTauri } from "../engine";
+import { Icon, IconButton, Wordmark } from "../ui";
+
+export interface TabInfo {
+  sha: string;
+  title: string;
+}
+
+async function win(action: "minimize" | "toggleMaximize" | "close") {
+  if (!isTauri()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  await getCurrentWindow()[action]();
+}
+
+export function TitleBar(props: {
+  tabs: TabInfo[];
+  active: string | null;
+  onSelect: (sha: string) => void;
+  onClose: (sha: string) => void;
+  onOpen: () => void;
+}) {
+  const { tabs, active, onSelect, onClose, onOpen } = props;
+  return (
+    <header className="titlebar" data-tauri-drag-region>
+      <div className="brand" data-tauri-drag-region>
+        <Wordmark height={32} />
+      </div>
+      <div className="tabs" role="tablist" aria-label="열린 논문" data-tauri-drag-region>
+        {tabs.map((t) => (
+          <div
+            key={t.sha}
+            role="tab"
+            tabIndex={0}
+            aria-selected={t.sha === active}
+            className="tab"
+            title={t.title}
+            onClick={() => onSelect(t.sha)}
+            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && onSelect(t.sha)}
+            onAuxClick={(e) => e.button === 1 && onClose(t.sha)}
+          >
+            <span className="label">{t.title}</span>
+            <button
+              type="button"
+              className="x"
+              aria-label={`${t.title} 닫기`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onClose(t.sha);
+              }}
+              style={{ border: 0, background: "transparent", padding: 0 }}
+            >
+              <Icon name="dismiss" size={12} />
+            </button>
+          </div>
+        ))}
+        <IconButton icon="add" label="논문 열기" iconSize={16} style={{ width: 30, height: 30 }} onClick={onOpen} />
+      </div>
+      <div className="winctl">
+        <button type="button" aria-label="최소화" onClick={() => win("minimize")}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M0 5.5H10" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+        <button type="button" aria-label="최대화" onClick={() => win("toggleMaximize")}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <rect x="0.5" y="0.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+        <button type="button" className="close" aria-label="닫기" onClick={() => win("close")}>
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M0.5 0.5L9.5 9.5M9.5 0.5L0.5 9.5" stroke="currentColor" strokeWidth="1" />
+          </svg>
+        </button>
+      </div>
+    </header>
+  );
+}

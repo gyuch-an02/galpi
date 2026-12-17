@@ -259,6 +259,13 @@ class FakeBrain:
     async def stream(self, system: str, prompt: str, model: str = DEFAULT_MODEL) -> AsyncIterator[str]:
         ids = re.findall(r"\[(s\d{4})\]", system)
         a, b = (ids[10] if len(ids) > 10 else "s0001"), (ids[12] if len(ids) > 12 else "s0002")
+        if "<followups>" not in system:
+            # sentence tools (plain language, term definitions) answer in plain text
+            text = "예시 모드의 풀이예요. Claude에 연결하면 고른 문장을 쉬운 말로 풀어 쓴 설명이 이 자리에 나와요."
+            for i in range(0, len(text), 12):
+                await asyncio.sleep(0.02)
+                yield text[i : i + 12]
+            return
         text = (
             f"예시 모드의 답이에요. 실제로는 Claude가 논문 문장을 근거로 답하고, 근거 문장 번호를 이렇게 붙여요 [{a}]. "
             f"번호를 누르면 그 문장으로 넘어가요 [{b}].\n\n"
