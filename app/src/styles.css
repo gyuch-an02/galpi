@@ -5310,3 +5310,100 @@ html.phone body {
 .tour-offer .keycap {
   margin-left: 2px;
 }
+
+/* notes on the page: a folded note is a chip in the margin; the open one keeps its questions */
+.note-chip {
+  position: absolute;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--card);
+  color: var(--accent-ink);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 2px 6px rgba(var(--shadow-rgb), 0.12);
+  cursor: pointer;
+}
+.note-chip:hover {
+  background: var(--accent-soft);
+}
+.note-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.note-count {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.sel.note-on {
+  opacity: 0.75;
+}
+.note-card .note-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.note-card .note-body .text {
+  overflow: visible;
+}
+.note-thread {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0 18px;
+}
+.note-thread li {
+  padding: 10px 0 0;
+  border-top: 1px solid var(--hair);
+  margin-top: 10px;
+}
+.note-thread li:first-child {
+  margin-top: 4px;
+}
+.note-q {
+  margin: 0;
+  font-weight: 650;
+  font-size: 1em;
+  line-height: 1.6;
+  color: var(--ink);
+}
+.note-a {
+  margin: 4px 0 0;
+  font-size: 1em;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+.note-a.wait {
+  color: var(--ink2);
+}
+.note-a.err {
+  color: var(--warn);
+}
+.note-drop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--fill2);
+  font-size: 0.93em;
+}
+.note-drop span {
+  flex: 1 1 100%;
+}
+.note-drop .act.danger {
+  color: var(--warn);
+}
+.note-card {
+  max-height: 560px;
+}

@@ -5,7 +5,7 @@ import { api, isPhone } from "../engine";
 import { pdfBytes } from "../lib/offline";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
-import type { Analysis, CitationMarker, Facet, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
+import type { Analysis, CitationMarker, Facet, Note, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
 import { GMark, Icon, IconButton, Menu, PAPER_REF_SCALE, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited, type CiteHandlers } from "./Cited";
 import { RefPop } from "./RefPop";
@@ -17,9 +17,7 @@ export interface CiteMark {
   n: number;
 }
 
-type Card =
-  | { kind: "explain"; ids: string[]; text?: string; error?: string }
-  | { kind: "translate"; ids: string[]; items?: { id: string; ko: string }[]; error?: string };
+const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
 type TrPanel = {
   title: string;
@@ -163,8 +161,57 @@ export function Desk(props: {
   const [query, setQuery] = useState("");
   const [findAt, setFindAt] = useState(-1);
   const [sel, setSel] = useState<string[]>([]);
-  const [card, setCard] = useState<Card | null>(null);
+  // notes on the page: the open one is a card, the rest sit folded as a chip beside their sentences
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [openNote, setOpenNote] = useState<string | null>(null);
+  const [dropAsk, setDropAsk] = useState(false);
   const [more, setMore] = useState("");
+  const notesLoaded = useRef<string | null>(null);
+  const noteTimer = useRef<number | undefined>(undefined);
+  const notePending = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    let dead = false;
+    notesLoaded.current = null;
+    setNotes([]);
+    setOpenNote(null);
+    api.notes(sha).then(
+      (ns) => {
+        if (dead) return;
+        setNotes(ns.map((n) => ({ ...n, thread: n.thread ?? [] })));
+        notesLoaded.current = sha;
+      },
+      () => {
+        if (!dead) notesLoaded.current = sha;
+      },
+    );
+    return () => {
+      dead = true;
+      // a change still waiting to be kept goes out now, before another paper takes over
+      window.clearTimeout(noteTimer.current);
+      notePending.current?.();
+      notePending.current = null;
+    };
+  }, [sha]);
+  /** change the notes and keep them, a moment later, with the paper */
+  const changeNotes = useCallback(
+    (f: (ns: Note[]) => Note[]) => {
+      setNotes((ns) => {
+        const next = f(ns);
+        if (notesLoaded.current === sha) {
+          const keep = () => {
+            notePending.current = null;
+            api.saveNotes(sha, next.map(({ error: _e, ...n }) => ({ ...n, thread: n.thread.filter((t) => t.a) }))).catch(() => {});
+          };
+          notePending.current = keep;
+          window.clearTimeout(noteTimer.current);
+          noteTimer.current = window.setTimeout(keep, 500);
+        }
+        return next;
+      });
+    },
+    [sha],
+  );
+  const note = openNote ? notes.find((n) => n.id === openNote) ?? null : null;
   const [term, setTerm] = useState<{ i: number; text?: string } | null>(null);
   const [refData, setRefData] = useState<{ markers: CitationMarker[]; entries: Map<number, RefEntry> } | null>(null);
   const [refPop, setRefPop] = useState<number | null>(null);
@@ -535,8 +582,9 @@ export function Desk(props: {
   // ---- selection ----------------------------------------------------------------
   const clearSel = useCallback(() => {
     setSel([]);
-    setCard(null);
-    setMore("");
+    // the open note folds into its chip instead of going away
+    setOpenNote(null);
+    setDropAsk(false);
   }, []);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -564,7 +612,7 @@ export function Desk(props: {
   }, [clearSel, zoomTo, s]);
 
   const onPageClick = (page: number, e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("button, input, .pcard, .term-pop, .ref-pop, .pickbar")) return;
+    if ((e.target as HTMLElement).closest("button, input, textarea, .pcard, .term-pop, .ref-pop, .pickbar, .note-chip")) return;
     setFigPop(null);
     const box = e.currentTarget.getBoundingClientRect();
     const hit = hitTest(idx, page, (e.clientX - box.left) / s, (e.clientY - box.top) / s);
@@ -576,28 +624,52 @@ export function Desk(props: {
     pinReading(hit.id);
     if (e.shiftKey && sel.length) setSel(range(idx, sel[0], hit.id));
     else setSel(sel.length === 1 && sel[0] === hit.id ? [] : [hit.id]);
-    setCard(null);
-    setMore("");
+    setOpenNote(null);
+    setDropAsk(false);
   };
 
-  const runCard = async (kind: Card["kind"]) => {
+  const runCard = async (kind: Note["kind"]) => {
     const ids = sel;
-    if (kind === "explain") {
-      setCard({ kind, ids });
-      try {
+    if (!ids.length) return;
+    setSel([]);
+    setDropAsk(false);
+    // the same sentences asked the same way open the note they already have
+    const have = notes.find((n) => n.kind === kind && sameIds(n.ids, ids));
+    if (have) {
+      setOpenNote(have.id);
+      if (!have.error) return;
+    }
+    const id = have?.id ?? `n${Date.now().toString(36)}`;
+    if (!have) changeNotes((ns) => [...ns, { id, kind, ids, thread: [], at: Date.now() }]);
+    else changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, error: undefined } : n)));
+    setOpenNote(id);
+    setMore("");
+    try {
+      if (kind === "explain") {
         const r = await api.explain(sha, ids);
-        setCard((c) => (c && c.ids === ids ? { kind, ids, text: r.text } : c));
-      } catch (e) {
-        setCard((c) => (c && c.ids === ids ? { kind, ids, error: (e as Error).message } : c));
-      }
-    } else {
-      setCard({ kind, ids });
-      try {
+        changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, text: r.text } : n)));
+      } else {
         const r = await api.translate(sha, ids);
-        setCard((c) => (c && c.ids === ids ? { kind, ids, items: r.items } : c));
-      } catch (e) {
-        setCard((c) => (c && c.ids === ids ? { kind, ids, error: (e as Error).message } : c));
+        changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, items: r.items } : n)));
       }
+    } catch (e) {
+      changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, error: (e as Error).message } : n)));
+    }
+  };
+
+  /** ask a question inside a note: the answer comes back into the note, not the side chat */
+  const askInNote = async (n: Note, question: string) => {
+    const q = question.trim();
+    if (!q) return;
+    setMore("");
+    const at = n.thread.length;
+    changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: [...x.thread, { q }] } : x)));
+    const base = n.kind === "explain" ? n.text ?? "" : (n.items ?? []).map((x) => x.ko).join(" ");
+    try {
+      const r = await api.noteAsk(sha, n.ids, base, n.thread.filter((t) => t.a), q);
+      changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, a: r.text } : t)) } : x)));
+    } catch (e) {
+      changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, error: (e as Error).message } : t)) } : x)));
     }
   };
 
@@ -805,6 +877,9 @@ export function Desk(props: {
       if (flash?.id === x.id) {
         boxesOnPage(rs, p, s, 1).forEach((b, i) => out.push(<div key={`fl${flash.n}${x.id}${i}`} className="mark flash" style={b} />));
       }
+      if (note && !selSet.has(x.id) && note.ids.includes(x.id)) {
+        boxesOnPage(rs, p, s, 0).forEach((b, i) => out.push(<div key={`n${x.id}${i}`} className="sel note-on" style={{ left: b.left - 1, top: b.top, width: b.width + 2, height: b.height + 1 }} />));
+      }
       if (selSet.has(x.id)) {
         boxesOnPage(rs, p, s, 0).forEach((b, i) => out.push(<div key={`s${x.id}${i}`} className="sel" style={{ left: b.left - 1, top: b.top, width: b.width + 2, height: b.height + 1 }} />));
       }
@@ -946,6 +1021,48 @@ export function Desk(props: {
         </button>,
       );
     }
+    // folded notes: a chip in the margin beside the first line of their sentences
+    const placedChips: { x: number; y: number }[] = [];
+    for (const n of notes) {
+      if (n.id === openNote) continue;
+      const first = idx.byId.get(n.ids[0]);
+      const r = first?.rects.find((q) => q[0] === p);
+      if (!first || !r || first.rects[0][0] !== p) continue;
+      const lineRs = n.ids.flatMap((id) => rectsOn(idx.byId.get(id)?.rects ?? [], p));
+      const x0 = Math.min(...lineRs.map((q) => q[1]));
+      const size = 26;
+      // the margin to the left of the text, or past its right end when there is no room there
+      let x = x0 * s - size - 6;
+      if (x < 2) x = Math.max(...lineRs.map((q) => q[3])) * s + 6;
+      let y = r[2] * s + ((r[4] - r[2]) * s - size) / 2;
+      while (placedChips.some((c) => Math.abs(c.x - x) < size && Math.abs(c.y - y) < size)) y += size + 4;
+      placedChips.push({ x, y });
+      const asked = n.thread.filter((t) => t.a).length;
+      const label = `${n.kind === "explain" ? "풀어 쓰기" : "번역"} 메모 펼치기${asked ? `, 질문 ${asked}개` : ""}`;
+      out.push(
+        <button
+          key={`chip${n.id}`}
+          type="button"
+          className={`note-chip ${asked ? "has-q" : ""}`}
+          aria-label={label}
+          title={label}
+          style={{ left: x, top: y }}
+          onClick={(e) => {
+            e.stopPropagation();
+            setSel([]);
+            setTerm(null);
+            setRefPop(null);
+            setFigPop(null);
+            setDropAsk(false);
+            setMore("");
+            setOpenNote(n.id);
+          }}
+        >
+          {n.kind === "explain" ? <GMark size={14} /> : <Icon name="translate" size={13} />}
+          {asked > 0 && <span className="note-count">{asked}</span>}
+        </button>,
+      );
+    }
     // the ribbon runs down the right margin to the line being read
     if (readingSent && !focus) {
       const rs = rectsOn(readingSent.rects, p);
@@ -1009,72 +1126,128 @@ export function Desk(props: {
         </div>,
       );
     }
-    const lastRs = rectsOn(selLast.rects, p);
-    const lastPage = selLast.rects[selLast.rects.length - 1]?.[0];
-    if (card && lastRs.length && lastPage === p) {
-      const bb = bbox(sel.flatMap((id) => rectsOn(idx.byId.get(id)?.rects ?? [], p)));
-      const left = popLeft(p, bb.x1 * s - CARD_W * popK, CARD_W * popK);
-      const top = Math.max(...lastRs.map((r) => r[4])) * s + 12;
-      const title = card.kind === "explain" ? "풀어 쓰기" : "번역";
-      const send = () => {
-        if (!more.trim()) return;
-        props.onAsk(card.ids, more.trim());
-        clearSel();
-      };
-      out.push(
-        <Floating key={`card${card.ids.join()}`} kind="explain" className="pcard" label={title} style={{ left, top }} k={popK}
-          head={<>
-            <h3>
-              <span className="spark">{card.kind === "explain" ? <GMark size={18} /> : <Icon name="translate" size={16} />}</span>
-              {title}
-            </h3>
-            <div style={{ display: "flex", gap: 2 }}>
-              <IconButton
-                icon="panel_right"
-                label="대화로 옮기기"
-                size="sm"
-                onClick={() => {
-                  props.onAsk(card.ids);
-                  clearSel();
-                }}
-              />
-              <PopTextButton />
-              <IconButton icon="dismiss" label="닫기" size="sm" onClick={() => setCard(null)} />
-            </div>
-          </>}
-        >
-          {card.error ? (
-            <p className="text" style={{ color: "var(--warn)" }}>{card.error}</p>
-          ) : card.kind === "explain" ? (
-            card.text ? (
+    return out;
+  };
+
+  // the open note: under its sentences, holding the explanation and every question asked in it
+  const noteUi = (p: number) => {
+    if (!note) return null;
+    const last = idx.byId.get(note.ids[note.ids.length - 1]);
+    if (!last) return null;
+    const lastRs = rectsOn(last.rects, p);
+    const lastPage = last.rects[last.rects.length - 1]?.[0];
+    if (!lastRs.length || lastPage !== p) return null;
+    const bb = bbox(note.ids.flatMap((id) => rectsOn(idx.byId.get(id)?.rects ?? [], p)));
+    const left = popLeft(p, bb.x1 * s - CARD_W * popK, CARD_W * popK);
+    const top = Math.max(...lastRs.map((r) => r[4])) * s + 12;
+    const title = note.kind === "explain" ? "풀어 쓰기" : "번역";
+    const n = note;
+    const waiting = n.thread.some((t) => !t.a && !t.error);
+    const cite = { ...popLinks, numbers: new Map<string, number>() };
+    return (
+      <Floating key={`note${n.id}`} kind="explain" className="pcard note-card" label={title} style={{ left, top }} k={popK}
+        head={<>
+          <h3>
+            <span className="spark">{n.kind === "explain" ? <GMark size={18} /> : <Icon name="translate" size={16} />}</span>
+            {title}
+          </h3>
+          <div style={{ display: "flex", gap: 2 }}>
+            <IconButton
+              icon="panel_right"
+              label="옆 대화에서 묻기"
+              size="sm"
+              onClick={() => {
+                props.onAsk(n.ids);
+                setOpenNote(null);
+              }}
+            />
+            <PopTextButton />
+            <IconButton icon="delete" label="이 메모 지우기" size="sm" onClick={() => setDropAsk(true)} />
+            <IconButton icon="subtract" label="접기" size="sm" onClick={() => setOpenNote(null)} />
+          </div>
+        </>}
+      >
+        {dropAsk && (
+          <div className="note-drop" role="alertdialog" aria-label="메모 지우기">
+            <span>{n.thread.length ? "이 메모와 그 안의 질문을 모두 지울까요?" : "이 메모를 지울까요?"}</span>
+            <button
+              type="button"
+              className="act danger"
+              onClick={() => {
+                changeNotes((ns) => ns.filter((x) => x.id !== n.id));
+                setOpenNote(null);
+                setDropAsk(false);
+              }}
+            >
+              지우기
+            </button>
+            <button type="button" className="act" onClick={() => setDropAsk(false)}>
+              취소
+            </button>
+          </div>
+        )}
+        <div className="note-body">
+          {n.error ? (
+            <p className="text" style={{ color: "var(--warn)" }}>{n.error}</p>
+          ) : n.kind === "explain" ? (
+            n.text ? (
               <p className="text">
-                <Cited text={card.text} cite={{ ...popLinks, numbers: new Map() }} />
+                <Cited text={n.text} cite={cite} />
               </p>
             ) : <p className="text wait">풀어 쓰는 중이에요</p>
-          ) : card.items ? (
-            <p className="text">{card.items.map((x) => x.ko).join(" ")}</p>
+          ) : n.items ? (
+            <p className="text">{n.items.map((x) => x.ko).join(" ")}</p>
           ) : (
             <p className="text wait">번역하는 중이에요</p>
           )}
-          <div className="more">
-            <label htmlFor="more-q" className="sr-only">
-              이 문장에 대해 더 묻기
-            </label>
-            <input
-              id="more-q"
-              placeholder="이 문장에 대해 더 묻기"
-              value={more}
-              onChange={(e) => setMore(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && send()}
-            />
-            <button type="button" className="send" aria-label="보내기" disabled={!more.trim()} onClick={send}>
-              <Icon name="arrow_up" size={14} />
-            </button>
-          </div>
-        </Floating>,
-      );
-    }
-    return out;
+          {n.thread.length > 0 && (
+            <ol className="note-thread" aria-label="이 메모에서 물은 것">
+              {n.thread.map((t, i) => (
+                <li key={i}>
+                  <p className="note-q">{t.q}</p>
+                  {t.a ? (
+                    <p className="note-a">
+                      <Cited text={t.a} cite={cite} />
+                    </p>
+                  ) : t.error ? (
+                    <p className="note-a err">
+                      {t.error}{" "}
+                      <button
+                        type="button"
+                        className="inline-link"
+                        onClick={() => {
+                          changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: x.thread.filter((_, j) => j !== i) } : x)));
+                          askInNote({ ...n, thread: n.thread.filter((_, j) => j !== i) }, t.q);
+                        }}
+                      >
+                        다시 묻기
+                      </button>
+                    </p>
+                  ) : (
+                    <p className="note-a wait">답하는 중이에요</p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+        <div className="more">
+          <label htmlFor="more-q" className="sr-only">
+            이 문장에 대해 더 묻기
+          </label>
+          <input
+            id="more-q"
+            placeholder={n.thread.length ? "이어서 묻기" : "이 문장에 대해 더 묻기"}
+            value={more}
+            onChange={(e) => setMore(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && !waiting && askInNote(n, more)}
+          />
+          <button type="button" className="send" aria-label="보내기" disabled={!more.trim() || waiting} onClick={() => askInNote(n, more)}>
+            <Icon name="arrow_up" size={14} />
+          </button>
+        </div>
+      </Floating>
+    );
   };
 
   const refUi = (p: number) => {
@@ -1372,6 +1545,7 @@ export function Desk(props: {
                   >
                     {layer(p)}
                     {pickUi(p)}
+                    {noteUi(p)}
                     {termUi(p)}
                     {refUi(p)}
                     {figUi(p)}
@@ -1508,7 +1682,11 @@ function PageCanvas({ doc, page, scale, active }: { doc: PDFDocumentProxy | null
     const t = setTimeout(async () => {
       try {
         const r = await renderPage(doc, page, ref.current!, scale);
-        if (dead) return r.task.cancel();
+        if (dead) {
+          // a render cancelled before anyone waited on it rejects too; that is expected, not an error
+          r.task.promise.catch(() => {});
+          return r.task.cancel();
+        }
         task = r.task;
         await r.task.promise;
         done.current = scale;

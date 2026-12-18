@@ -717,6 +717,68 @@ class Service:
     def clear_chat(self, sha: str):
         self.store.clear_messages(sha)
 
+    # notes on the page: an explanation or translation of a few sentences, and the questions asked in it
+    NOTE_LIMIT = 200
+    TURN_LIMIT = 40
+
+    def notes(self, sha: str) -> list[dict]:
+        return self.store.setting(f"notes:{sha}", []) or []
+
+    def save_notes(self, sha: str, notes: list) -> dict:
+        """Keep a paper's notes as the reader left them (bounded, so a runaway client cannot fill the disk)."""
+        if not isinstance(notes, list):
+            raise ValueError("notes must be a list")
+        valid = {s.id for s in self._map(sha).sentences}
+        clean = []
+        for n in notes[: self.NOTE_LIMIT]:
+            if not isinstance(n, dict) or n.get("kind") not in ("explain", "translate"):
+                continue
+            ids = [i for i in (n.get("ids") or []) if i in valid][:40]
+            if not ids:
+                continue
+            turns = []
+            for x in (n.get("thread") or [])[: self.TURN_LIMIT]:
+                if isinstance(x, dict) and str(x.get("q") or "").strip():
+                    turns.append({"q": str(x["q"])[:2000], "a": str(x.get("a") or "")[:12000]})
+            items = n.get("items")
+            clean.append({
+                "id": str(n.get("id") or "")[:40] or f"n{len(clean)}",
+                "kind": n["kind"],
+                "ids": ids,
+                "text": str(n.get("text") or "")[:12000],
+                "items": [{"id": str(i.get("id", "")), "ko": str(i.get("ko", ""))[:4000]} for i in items if isinstance(i, dict)][:40] if isinstance(items, list) else None,
+                "thread": turns,
+                "at": float(n.get("at") or 0),
+            })
+        self.store.set_setting(f"notes:{sha}", clean)
+        return {"saved": len(clean)}
+
+    async def note_ask(self, sha: str, ids: list[str], base: str, thread: list, question: str, model: str = DEFAULT_MODEL) -> dict:
+        """Answer a question asked inside a note, about the sentences the note is on; the side chat is left alone."""
+        pm = self._map(sha)
+        by = {s.id: s for s in pm.sentences}
+        ids = [i for i in ids if i in by]
+        question = (question or "").strip()
+        if not ids or not question:
+            raise ValueError("문장과 질문이 필요해요.")
+        turns = [x for x in (thread or []) if isinstance(x, dict) and x.get("q") and x.get("a")][-8:]
+        prompt = prompts.NOTE_TASK.format(
+            selected="\n".join(f"[{i}] {by[i].text}" for i in ids),
+            base=(base or "(none)")[:4000],
+            thread="\n\n".join(f"Q: {x['q']}\nA: {x['a']}" for x in turns) or "(none)",
+            question=question[:2000],
+        )
+        text = ""
+        async for d in self.brain.stream(prompts.NOTE_SYSTEM.format(paper=numbered_text(pm, limit_chars=PAPER_CHAR_LIMIT)), prompt, model):
+            text += d
+        answer = text.strip()
+        valid = set(by)
+        cites = []
+        for sid in CITE.findall(answer):
+            if sid in valid and sid not in cites:
+                cites.append(sid)
+        return {"text": answer, "cites": cites}
+
     # sentence tools -------------------------------------------------------------
     async def explain(self, sha: str, ids: list[str], model: str = DEFAULT_MODEL) -> dict:
         pm = self._map(sha)

@@ -337,6 +337,21 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
         await resp.write_eof()
         return resp
 
+    async def get_notes(request):
+        return web.json_response(service.notes(request.match_info["sha"]))
+
+    async def put_notes(request):
+        body = await request.json()
+        return web.json_response(service.save_notes(request.match_info["sha"], body.get("notes")))
+
+    async def note_ask(request):
+        body = await request.json()
+        return web.json_response(
+            await service.note_ask(
+                request.match_info["sha"], body.get("ids") or [], body.get("base") or "", body.get("thread") or [], body.get("question") or "", body.get("model") or "sonnet"
+            )
+        )
+
     async def clear_chat(request):
         service.clear_chat(request.match_info["sha"])
         return web.json_response({"ok": True})
@@ -431,6 +446,9 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
     r.add_put("/papers/{sha}/reading", reading)
     r.add_post("/papers/{sha}/chat", chat)
     r.add_delete("/papers/{sha}/chat", clear_chat)
+    r.add_get("/papers/{sha}/notes", get_notes)
+    r.add_put("/papers/{sha}/notes", put_notes)
+    r.add_post("/papers/{sha}/notes/ask", note_ask)
     r.add_post("/papers/{sha}/explain", explain)
     r.add_post("/papers/{sha}/define", define)
     r.add_post("/papers/{sha}/translate", translate)

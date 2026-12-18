@@ -259,6 +259,7 @@ class Store:
             self.db.execute("DELETE FROM papers WHERE sha=?", (sha,))
             self.db.execute("DELETE FROM messages WHERE sha=?", (sha,))
             self.db.execute("DELETE FROM cache WHERE key LIKE ?", (f"%:{sha[:16]}:%",))
+            self.db.execute("DELETE FROM settings WHERE key=?", (f"notes:{sha}",))
             self.db.commit()
 
     def recent(self, limit: int = 20) -> list[dict]:

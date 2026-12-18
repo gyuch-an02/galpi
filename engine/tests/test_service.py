@@ -630,3 +630,28 @@ def test_related_papers_are_grouped_ranked_and_added(service, tmp_path, monkeypa
     assert next(p for g in after["groups"] for p in g["papers"] if p["paperId"] == "s1")["inLibrary"] == added["sha"]
     with pytest.raises(ValueError):
         asyncio.run(service.add_related(sha, "nope"))
+
+
+def test_notes_keep_their_questions_and_answer_apart_from_the_chat(service):
+    """A note on the page keeps its explanation and its questions; asking in it leaves the side chat alone."""
+    sha = service.open_paper(str(FIX))["sha"]
+    ids = [s.id for s in service._map(sha).sentences if s.kind == "body"][:2]
+    assert service.notes(sha) == []
+    out = asyncio.run(service.note_ask(sha, ids, "쉽게 풀어 쓴 설명", [], "이 문장이 무슨 뜻이야?"))
+    assert out["text"] and isinstance(out["cites"], list)
+    assert service.store.messages(sha) == []  # nothing went into the chat
+    notes = [
+        {"id": "a", "kind": "explain", "ids": ids + ["nope"], "text": "풀어 쓴 설명", "thread": [{"q": "왜?", "a": out["text"]}, {"q": "  "}], "at": 1},
+        {"id": "b", "kind": "translate", "ids": ids[:1], "items": [{"id": ids[0], "ko": "번역"}], "thread": [], "at": 2},
+        {"id": "c", "kind": "explain", "ids": ["nope"], "text": "x"},  # no sentence of this paper: dropped
+        {"id": "d", "kind": "shout", "ids": ids},  # not a note kind: dropped
+    ]
+    assert service.save_notes(sha, notes)["saved"] == 2
+    kept = service.notes(sha)
+    assert [n["id"] for n in kept] == ["a", "b"]
+    assert kept[0]["ids"] == ids and [t["q"] for t in kept[0]["thread"]] == ["왜?"]
+    assert kept[1]["items"][0]["ko"] == "번역"
+    with pytest.raises(ValueError):
+        asyncio.run(service.note_ask(sha, ids, "", [], "   "))
+    service.store.delete_paper(sha)
+    assert service.notes(sha) == []

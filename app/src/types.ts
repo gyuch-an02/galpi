@@ -328,3 +328,16 @@ export type RemoteStatus = {
   devices: { id: string; name: string; created: number; lastSeen: number }[];
   code: { code: string; until: number } | null;
 };
+
+/** a note on the page: Claude's explanation or translation of a few sentences, and the questions asked in it */
+export type Note = {
+  id: string;
+  kind: "explain" | "translate";
+  ids: string[];
+  text?: string;
+  items?: { id: string; ko: string }[] | null;
+  /** questions asked in the note, each with its answer once it came */
+  thread: { q: string; a?: string; error?: string }[];
+  at: number;
+  error?: string;
+};
