@@ -50,6 +50,10 @@ export function IconButton({ icon, label, size = "md", iconSize, className, ...r
 /** Close a popover when the user clicks outside it or presses Escape. */
 export function useDismiss(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null);
+  // the listeners stay put while the popover is open: re-adding them on every render would drop an
+  // Escape whose earlier listener (the desk's own) re-renders the page before this one's turn
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
@@ -57,9 +61,9 @@ export function useDismiss(open: boolean, onClose: () => void) {
       if (!ref.current || ref.current.contains(target)) return;
       // the button that opened this popup toggles it itself; closing here would let its click open it again
       if (target.closest?.('[aria-expanded="true"]')) return;
-      onClose();
+      close.current();
     };
-    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && close.current();
     const t = setTimeout(() => window.addEventListener("pointerdown", down), 0);
     window.addEventListener("keydown", key);
     return () => {
@@ -67,7 +71,7 @@ export function useDismiss(open: boolean, onClose: () => void) {
       window.removeEventListener("pointerdown", down);
       window.removeEventListener("keydown", key);
     };
-  }, [open, onClose]);
+  }, [open]);
   return ref;
 }
 

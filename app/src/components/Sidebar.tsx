@@ -9,10 +9,13 @@ import { openExternal } from "../lib/open";
 import { applyPageTone, loadPageTone, type PageTone } from "../lib/pagetone";
 import { accountLabel } from "./Welcome";
 import { PhoneDialog, PhoneSettings } from "./PhoneLink";
+import { RelatedPapers } from "./Related";
 
 export type ThemePref = "system" | "light" | "dark";
 
 export function Sidebar(props: {
+  sha: string;
+  onOpenPaper: (p: { sha: string; path?: string }) => void;
   idx: PaperIndex;
   analysis: Analysis | null;
   analysisState: "idle" | "loading" | "ready" | "error";
@@ -161,6 +164,8 @@ export function Sidebar(props: {
             ))}
           </section>
         )}
+
+        <RelatedPapers sha={props.sha} onOpenPaper={props.onOpenPaper} />
       </div>
 
       <div className="side-foot">

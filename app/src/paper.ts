@@ -10,6 +10,8 @@ export interface PaperIndex {
   sectionOf: Map<string, string | null>;
   sectionSentences: Map<string, string[]>;
   sectionById: Map<string, Section>;
+  /** which paragraph each sentence belongs to (a heading or caption is a paragraph of its own) */
+  paraOf: Map<string, number>;
 }
 
 const READABLE = new Set(["title", "heading", "body", "caption"]);
@@ -40,7 +42,63 @@ export function buildIndex(map: PaperMap): PaperIndex {
     sectionOf,
     sectionSentences,
     sectionById: new Map(map.sections.map((s) => [s.id, s])),
+    paraOf: paragraphs(map.sentences),
   };
+}
+
+type Line = [number, number, number, number, number];
+
+/** Paragraphs from the page layout alone: a new one starts on a fresh line after a short last line,
+ *  an indent or a wider gap. */
+function paragraphs(sentences: Sentence[]): Map<string, number> {
+  // the body lines of each page, to find the edges of the column a line sits in
+  const lines = new Map<number, Line[]>();
+  for (const s of sentences) {
+    if (s.kind !== "body") continue;
+    for (const r of s.rects) {
+      const list = lines.get(r[0]) ?? [];
+      list.push(r as Line);
+      lines.set(r[0], list);
+    }
+  }
+  const edges = (r: Line) => {
+    let left = r[1];
+    let right = r[3];
+    for (const o of lines.get(r[0]) ?? []) {
+      const overlap = Math.min(o[3], r[3]) - Math.max(o[1], r[1]);
+      if (overlap > Math.min(o[3] - o[1], r[3] - r[1]) * 0.5) {
+        left = Math.min(left, o[1]);
+        right = Math.max(right, o[3]);
+      }
+    }
+    return { left, right };
+  };
+  const out = new Map<string, number>();
+  let n = 0;
+  let prev: Sentence | null = null;
+  for (const s of sentences) {
+    if (s.kind !== "body" || !s.rects.length) {
+      out.set(s.id, ++n);
+      n++;
+      prev = null;
+      continue;
+    }
+    if (prev && breaks(prev.rects[prev.rects.length - 1] as Line, s.rects[0] as Line, edges)) n++;
+    out.set(s.id, n);
+    prev = s;
+  }
+  return out;
+}
+
+function breaks(a: Line, b: Line, edges: (r: Line) => { left: number; right: number }): boolean {
+  const lh = Math.max(4, a[4] - a[2]);
+  // the next sentence goes on along the same line
+  if (a[0] === b[0] && Math.abs(a[2] - b[2]) < lh * 0.5 && b[1] >= a[3] - 2) return false;
+  const short = a[3] < edges(a).right - Math.max(12, lh * 1.2);
+  const indent = b[1] > edges(b).left + Math.max(5, lh * 0.5);
+  const sameColumn = a[0] === b[0] && b[2] > a[2] && Math.min(a[3], b[3]) - Math.max(a[1], b[1]) > 20;
+  const gap = sameColumn && b[2] - a[4] > lh * 0.75;
+  return short || indent || gap;
 }
 
 export const isReadable = (s: Sentence) => READABLE.has(s.kind);

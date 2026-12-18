@@ -396,10 +396,23 @@ class FakeBrain:
                 ],
                 "watch": "예시: 읽으면서 눈여겨볼 곳이 여기에 나와요.",
             }
+        if '"symbols"' in json.dumps(schema):
+            await asyncio.sleep(0.9)
+            sid = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)[:1]
+            return {
+                "what": f"예시 모드예요. Claude에 연결하면 이 식이 무엇을 계산하는지 여기에 나와요. (그림 {len(images or [])}장을 받았어요.)",
+                "symbols": [
+                    {"symbol": "x", "meaning": "예시: 입력을 나타내는 기호의 뜻이 여기에 나와요."},
+                    {"symbol": "W_q", "meaning": "예시: 학습되는 가중치 행렬처럼 기호마다 한 줄씩 나와요."},
+                    {"symbol": "d_k", "meaning": "예시: 논문에 정의가 없으면 없다고 알려 줘요."},
+                ],
+                "read": "예시 설명: 식의 각 부분이 하는 일과 왜 이런 꼴인지가 여기에 나와요." + "".join(f" [{i}]" for i in sid),
+                "role": "예시 설명: 논문에서 이 식을 어디에 쓰는지가 여기에 나와요.",
+            }
         if '"finding"' in json.dumps(schema):
             await asyncio.sleep(0.9)
             return {
-                "what": f"예시 모드예요. Claude에 연결하면 이 그림이 무엇을 비교하는지 여기에 나와요. (그림 {len(images or [])}장을 받았어요.)",
+                "what": f"예시 모드예요. Claude에 연결하면 {'이 표가' if 'Table' in prompt[:40] else '이 그림이'} 무엇을 비교하는지 여기에 나와요. (그림 {len(images or [])}장을 받았어요.)",
                 "read": "예시 설명: 축과 색, 기호가 무엇을 뜻하는지 여기에 나와요.",
                 "finding": "예시 설명: 이 그림이 뒷받침하는 핵심 결과가 여기에 나와요." + "".join(f" [{i}]" for i in re.findall(r"^\[(s\d{4})\] ", prompt, re.M)[:1]),
                 "caveat": "예시 설명: 읽을 때 조심할 점이 여기에 나와요.",

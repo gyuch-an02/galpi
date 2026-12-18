@@ -497,3 +497,136 @@ async def test_phone_pairing_and_limits(service, tmp_path, monkeypatch):
         assert r.status == 403 and (await r.json())["kind"] == "unpaired"
         # pairing on the PC's own address is not a thing
         assert (await client.post("/pair", json={"code": code}, headers=local)).status == 404
+
+
+def _objects_pdf(path):
+    """A page with a ruled table under its caption and a numbered equation between two paragraphs."""
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    body = (
+        "This paragraph is running text of the paper, set across the whole width of the column so that it reads "
+        "like the body of an article, with enough words on every line to count as prose for the finder."
+    )
+    y = page.insert_textbox(pymupdf.Rect(72, 72, 540, 160), body, fontsize=10, fontname="tiro")
+    page.insert_text((72, 170), "Table 1: Accuracy of the methods on the test set.", fontsize=9, fontname="tiro")
+    page.draw_line((72, 178), (540, 178))
+    page.insert_text((80, 192), "Method        Acc.    F1", fontsize=9, fontname="tiro")
+    page.draw_line((72, 197), (540, 197))
+    page.insert_text((80, 211), "Ours          91.2    0.88", fontsize=9, fontname="tiro")
+    page.insert_text((80, 225), "Baseline      85.0    0.80", fontsize=9, fontname="tiro")
+    page.draw_line((72, 231), (540, 231))
+    page.insert_textbox(pymupdf.Rect(72, 260, 540, 330), body, fontsize=10, fontname="tiro")
+    page.insert_text((220, 350), "y = W x + b", fontsize=11, fontname="tiit")
+    page.insert_text((520, 350), "(1)", fontsize=10, fontname="tiro")
+    page.insert_textbox(pymupdf.Rect(72, 370, 540, 440), "where W is the weight matrix and b is the bias. " + body, fontsize=10, fontname="tiro")
+    doc.save(path)
+    doc.close()
+    assert y >= 0
+
+
+def test_tables_and_equations_are_found_and_explained(service, tmp_path):
+    from galpi_engine import objects
+    from galpi_engine.pdfmap import PaperMap, Sentence
+    from galpi_engine.service import EQUATION_REF, TABLE_REF, _mentions
+
+    pdf = tmp_path / "objects.pdf"
+    _objects_pdf(pdf)
+    found = objects.locate(str(pdf))
+    assert [t["n"] for t in found["tables"]] == ["1"]
+    t = found["tables"][0]
+    assert t["caption"].startswith("Table 1") and t["rect"][1] < 165 and 228 < t["rect"][3] < 250, t["rect"]
+    assert [e["n"] for e in found["equations"]] == ["1"]
+    e = found["equations"][0]
+    assert e["rect"][0] < 222 and e["rect"][2] >= 530 and e["rect"][1] > 330 and e["rect"][3] < 362, e["rect"]
+
+    pm = PaperMap("x", "t", [[600, 800]], [
+        Sentence("s0001", 0, "As Table 1 shows, ours wins.", "body", None),
+        Sentence("s0002", 0, "Table 12 is elsewhere.", "body", None),
+        Sentence("s0003", 0, "Plugging Eq. (1) into the loss gives Equation 2.", "body", None),
+        Sentence("s0004", 0, "See Supplementary Table 1.", "body", None),
+    ], [])
+    assert [x.id for x in _mentions(pm, TABLE_REF, "1")] == ["s0001"]
+    assert [x.id for x in _mentions(pm, EQUATION_REF, "1")] == ["s0003"]
+    assert [x.id for x in _mentions(pm, EQUATION_REF, "2")] == ["s0003"]
+
+    sha = service.add_papers([str(pdf)])["added"][0]
+    got = asyncio.run(service.paper_figures(sha))
+    assert [x["n"] for x in got["tables"]] == ["1"] and [x["n"] for x in got["equations"]] == ["1"]
+    tab = asyncio.run(service.explain_table(sha, "1"))
+    assert tab["what"] and tab["finding"] and isinstance(tab["mentions"], list)
+    eq = asyncio.run(service.explain_equation(sha, "1"))
+    assert eq["what"] and eq["symbols"] and all(s["symbol"] and s["meaning"] for s in eq["symbols"])
+    assert eq["around"], "the sentences around the equation go with it"
+    with pytest.raises(KeyError):
+        asyncio.run(service.explain_equation(sha, "9"))
+
+
+def test_related_papers_are_grouped_ranked_and_added(service, tmp_path, monkeypatch):
+    """Related papers come from a stand-in Semantic Scholar: grouped, ranked, kept, and addable to the library."""
+    from galpi_engine.scholar import Scholar
+
+    sha = service.open_paper(str(FIX))["sha"]
+    title = service._map(sha).title
+    sch = Scholar(service.store, tmp_path / "key.txt")
+    calls = []
+
+    def rec(pid, title, year=2020, cites=10, influential=False, pdf=True):
+        return {
+            "paperId": pid, "title": title, "year": year, "citationCount": cites, "_influential": influential,
+            "externalIds": {"ArXiv": "2001.0000" + pid[-1]} if pdf else {}, "authors": [{"name": "A. Writer"}],
+        }
+
+    async def fake_call(method, path, params=None, body=None):
+        calls.append(path)
+        if path.startswith("/paper/search/match"):
+            return {"data": [{"paperId": "me", "title": title, "year": 2021, "citationCount": 50}]}
+        if path == "/paper/me":
+            return {"paperId": "me", "title": title, "year": 2021, "citationCount": 50}
+        if path.endswith("/references"):
+            return {"data": [
+                {"isInfluential": False, "citedPaper": rec("r1", "A widely cited older method paper", 2015, 5000)},
+                {"isInfluential": True, "citedPaper": rec("r2", "The method this paper builds on", 2018, 300)},
+                {"isInfluential": False, "citedPaper": {"paperId": "r3", "title": title}},
+            ]}
+        if path.endswith("/citations"):
+            return {"data": [
+                {"isInfluential": False, "citingPaper": rec("c1", "A barely read follow-up", 2025, 0)},
+                {"isInfluential": False, "citingPaper": rec("c2", "A well read follow-up study", 2023, 400)},
+                {"isInfluential": True, "citingPaper": rec("c3", "We extend the method to larger data and many more settings than before", 2024, 3)},
+            ]}
+        if "forpaper" in path:
+            return {"recommendedPapers": [rec("s1", "A similar recent paper", 2025, 2), rec("r1", "A widely cited older method paper", 2015, 5000)]}
+        if path == "/paper/batch":
+            return [{"paperId": i, "tldr": {"text": f"summary of {i}"}} for i in body["ids"]]
+        return None
+
+    async def fake_download(url, dest, title):
+        dest.mkdir(parents=True, exist_ok=True)
+        p = dest / "related.pdf"
+        p.write_bytes(FIX.read_bytes().replace(b"%%EOF", b"%%EOF\n% related"))
+        return p
+
+    monkeypatch.setattr(sch, "_call", fake_call)
+    monkeypatch.setattr(sch, "download_pdf", fake_download)
+    service.scholar = sch
+    service.papers_dir = tmp_path / "papers"
+    out = asyncio.run(service.related(sha))
+    assert out["found"]
+    groups = {g["kind"]: g["papers"] for g in out["groups"]}
+    assert [p["paperId"] for p in groups["background"]] == ["r2", "r1"]  # influential first; the paper itself left out
+    assert groups["background"][0]["strong"] and not groups["background"][1]["strong"]
+    assert [p["paperId"] for p in groups["followup"]][0] == "c2"  # the well-read one leads
+    assert "c3" not in [p["paperId"] for p in groups["followup"]]  # a sentence posing as a title is dropped
+    assert [p["paperId"] for p in groups["similar"]] == ["s1"]  # already listed as background
+    assert groups["similar"][0]["tldr"] == "summary of s1" and groups["similar"][0]["inLibrary"] is None
+    n = len(calls)
+    again = asyncio.run(service.related(sha))
+    assert len(calls) == n and again["groups"] == out["groups"]  # kept, not asked again
+    added = asyncio.run(service.add_related(sha, "s1"))
+    assert not added["already"] and Path(added["path"]).exists()
+    after = asyncio.run(service.related(sha))
+    assert next(p for g in after["groups"] for p in g["papers"] if p["paperId"] == "s1")["inLibrary"] == added["sha"]
+    with pytest.raises(ValueError):
+        asyncio.run(service.add_related(sha, "nope"))

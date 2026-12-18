@@ -237,6 +237,66 @@ FIGURE_SCHEMA = {
 }
 
 
+TABLE_SYSTEM = f"""You explain one table of a scientific paper to a Korean graduate student who is reading that paper.
+You see the table as an image, together with its caption and the sentences of the paper that refer to it.
+Describe only what is visible in the image or stated in the caption and sentences. If a cell or label cannot be read, say so instead of guessing.
+{VOICE}"""
+
+TABLE_TASK = """Explain Table {n} using the image, its caption and the sentences below. Return the JSON the schema asks for.
+
+- what: what the table lists or compares (rows, columns, which data), two or three sentences.
+- read: how to read it (what each column and row group means, the units, what bold, underline, arrows or symbols mark, which direction is better), two or three sentences.
+- finding: the key result the table supports, as the paper states it, with the numbers that show it, one or two sentences.
+- caveat: what to keep in mind while reading it (missing entries, different settings across rows, small differences, what it does not show), one or two sentences, or an empty string if nothing stands out.
+When a point rests on one of the sentences below, put that sentence's ID in square brackets right after it, like [s0042]. Never write IDs any other way.
+
+CAPTION
+{caption}
+
+SENTENCES THAT REFER TO IT
+{mentions}"""
+
+EQUATION_SYSTEM = f"""You explain one numbered equation of a scientific paper to a Korean graduate student who is reading that paper.
+You see the equation as an image, together with the sentences around it and the sentences that refer to it.
+Explain what the paper says about it. Where the paper does not define a symbol, say that it is not defined in the paper instead of guessing.
+Write symbols as plain Unicode text (for example d_k, x̂, Σ, ∈, √), never LaTeX commands.
+{VOICE}"""
+
+EQUATION_TASK = """Explain Equation ({n}) using the image and the sentences below. Return the JSON the schema asks for.
+
+- what: what the equation computes or states, in words, one or two sentences.
+- symbols: each symbol or term in the equation the reader needs, with what it means in this paper. Up to eight, in the order they appear.
+- read: how to read it: what each part contributes and why it has this form, two or three sentences.
+- role: where the paper uses it (what it is used for later, what it is compared with), one or two sentences, or an empty string if the sentences do not say.
+When a point rests on one of the sentences below, put that sentence's ID in square brackets right after it, like [s0042]. Never write IDs any other way.
+
+SENTENCES AROUND THE EQUATION
+{context}
+
+SENTENCES THAT REFER TO IT
+{mentions}"""
+
+EQUATION_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "what": {"type": "string"},
+        "symbols": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"symbol": {"type": "string"}, "meaning": {"type": "string"}},
+                "required": ["symbol", "meaning"],
+                "additionalProperties": False,
+            },
+        },
+        "read": {"type": "string"},
+        "role": {"type": "string"},
+    },
+    "required": ["what", "symbols", "read", "role"],
+    "additionalProperties": False,
+}
+
+
 SECTION_TASK = """The reader has just reached the section below. Explain it so they read it with understanding, and return the JSON the schema asks for.
 
 - role: what this section does in the paper's argument, in one or two Korean sentences: why it is here and what it shows or sets up.

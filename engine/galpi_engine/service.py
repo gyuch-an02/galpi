@@ -5,7 +5,9 @@ import asyncio
 import hashlib
 import json
 import logging
+import math
 import re
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import AsyncIterator
@@ -63,6 +65,7 @@ class Service:
         self.figures_dir = store.path.parent / "figures"
         self._figure_gate = asyncio.Semaphore(1)
         self._figure_locks: dict[str, asyncio.Lock] = {}
+        self._related_locks: dict[str, asyncio.Lock] = {}
 
     # papers -------------------------------------------------------------------
     def open_paper(self, path: str) -> dict:
@@ -302,11 +305,21 @@ class Service:
         paper = await self.scholar.resolve(r["text"], r.get("ids"))
         if not paper or not paper.get("pdf"):
             raise ScholarError("이 논문은 공개된 PDF가 없어요. ‘논문 보기’로 웹에서 열어 주세요.", "pdf")
+        if folder is None and same_folder:
+            row = next((p for p in self.store.library() if p["sha"] == sha), None)
+            folder = row.get("folder") if row else None
+        return await self._fetch_into_library(paper, folder)
+
+    async def _fetch_into_library(self, paper: dict, folder: int | None) -> dict:
+        """Download a paper's open PDF into Galpi's papers folder and add it to the library."""
         have = self._library_match(paper)
         if have:
             return {"sha": have, "path": self.paper_path(have), "already": True}
+        urls = paper.get("pdfs") or ([paper["pdf"]] if paper.get("pdf") else [])
+        if not urls:
+            raise ScholarError("이 논문은 공개된 PDF가 없어요. ‘논문 보기’로 웹에서 열어 주세요.", "pdf")
         path, last = None, None
-        for url in paper.get("pdfs") or [paper["pdf"]]:
+        for url in urls:
             try:
                 path = await self.scholar.download_pdf(url, self.papers_dir, paper.get("title") or "paper")
                 break
@@ -314,14 +327,174 @@ class Service:
                 last = e
         if path is None:
             raise last or ScholarError("PDF를 받지 못했어요.", "pdf")
-        if folder is None and same_folder:
-            row = next((p for p in self.store.library() if p["sha"] == sha), None)
-            folder = row.get("folder") if row else None
         res = await asyncio.get_running_loop().run_in_executor(None, self.add_papers, [str(path)], folder)
         if not res["added"]:
             path.unlink(missing_ok=True)
             raise ValueError("받은 PDF를 열 수 없었어요. ‘논문 보기’로 웹에서 열어 주세요.")
         return {"sha": res["added"][0], "path": str(path), "already": False}
+
+    # related papers ----------------------------------------------------------------
+    RELATED_DAYS = 3
+
+    async def related(self, sha: str, force: bool = False) -> dict:
+        """Papers to read next: like this one, the ones it rests on, and the ones that built on it.
+
+        Found on Semantic Scholar once and kept for a few days; whether each one is in the library
+        is worked out fresh every time.
+        """
+        self._need_scholar()
+        key = _key("related", sha, ["groups"])
+        lock = self._related_locks.setdefault(sha, asyncio.Lock())
+        async with lock:
+            hit = self.store.cache_get(key)
+            if hit is None or force or time.time() - hit.get("at", 0) > self.RELATED_DAYS * 86400:
+                hit = await self._find_related(sha)
+                self.store.cache_put(key, hit)
+        have = {p["sha"] for p in self.store.library()}
+        for g in hit.get("groups", []):
+            for paper in g["papers"]:
+                added = paper.get("librarySha")
+                paper["inLibrary"] = self._library_match(paper) or (added if added in have else None)
+        return hit
+
+    async def _identify(self, sha: str, pm: PaperMap) -> dict | None:
+        """This paper on Semantic Scholar: by the DOI or arXiv id on its first page, else by its title."""
+        from .refs import ARXIV, DOI
+        from .scholar import _matches
+
+        def first_page() -> str:
+            import pymupdf
+
+            doc = pymupdf.open(self.paper_path(sha))
+            try:
+                # the arXiv stamp sits in the margin, outside the text Galpi reads
+                return doc[0].get_text()[:8000] if doc.page_count else ""
+            finally:
+                doc.close()
+
+        first = await asyncio.get_running_loop().run_in_executor(None, first_page)
+        idents = []
+        m = ARXIV.search(first)
+        if m:
+            idents.append("ARXIV:" + m.group(1))
+        m = DOI.search(first)
+        if m:
+            idents.append("DOI:" + m.group(1).rstrip(".,;)]"))
+        for ident in idents:
+            p = await self.scholar.paper(ident)
+            # a DOI on the first page can belong to another paper; the title has to agree
+            if p and pm.title and _matches(pm.title, p.get("title", "")):
+                return p
+        # a title broken across lines keeps its hyphen ("LAN- GUAGE"): try it joined too
+        for title in dict.fromkeys([pm.title, re.sub(r"(\w)- (\w)", r"\1\2", pm.title or "")]):
+            if title:
+                p = await self.scholar.find_title(title)
+                if p:
+                    return await self.scholar.paper(p["paperId"]) or p
+        return None
+
+    async def _find_related(self, sha: str) -> dict:
+        from .scholar import simplify
+
+        pm = self._map(sha)
+        me = await self._identify(sha, pm)
+        now = time.time()
+        if not me:
+            return {"found": False, "at": now, "groups": []}
+        pid = me["paperId"]
+        errors: list[ScholarError] = []
+
+        async def safe(coro):
+            try:
+                return await coro
+            except ScholarError as e:
+                errors.append(e)
+                return []
+
+        refs = await safe(self.scholar.references(pid))
+        cits = await safe(self.scholar.cited_by(pid))
+        recs = await safe(self.scholar.for_paper(pid, 12))
+        if errors and not (refs or cits or recs):
+            raise errors[0]
+        year = time.gmtime(now).tm_year
+        mine = re.sub(r"[^a-z0-9]+", " ", (pm.title or "").lower()).strip()
+
+        def fine(p: dict) -> bool:
+            title = p.get("title") or ""
+            t = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+            # a record whose "title" is a sentence lifted from a paper's text
+            sentence = len(title) > 60 and re.match(r"^(We|In this|This|Our|Here)\b", title)
+            return len(t) > 8 and t != mine and not sentence
+
+        def weight(p: dict) -> float:
+            return math.log10((p.get("citationCount") or 0) + 1)
+
+        def once(papers) -> list[dict]:
+            """Each paper once: Semantic Scholar's lists can name one twice."""
+            seen: set[str] = set()
+            out = []
+            for p in papers:
+                if p["paperId"] not in seen:
+                    seen.add(p["paperId"])
+                    out.append(p)
+            return out
+
+        refs, cits, recs = once(refs), once(cits), once(recs)
+        # the works this paper leans on most: influential citations first, then the most cited
+        background = sorted((p for p in refs if fine(p)), key=lambda p: (not p.get("_influential"), -(p.get("citationCount") or 0)))[:8]
+
+        # what built on it: papers that lean on it and are read themselves, newer ones a little ahead
+        def after(p: dict) -> float:
+            fresh = 0.6 if (p.get("year") or 0) >= year - 2 else 0
+            return (0.8 if p.get("_influential") else 0) + 1.5 * weight(p) + fresh
+
+        followup = sorted((p for p in cits if fine(p)), key=after, reverse=True)[:8]
+        taken = {p["paperId"] for p in background + followup}
+        similar = [p for p in recs if fine(p) and p["paperId"] not in taken][:8]
+        picked = similar + background + followup
+        full: dict[str, dict] = {}
+        if picked:
+            try:
+                full = await self.scholar.details([p["paperId"] for p in picked])
+            except ScholarError:
+                full = {}
+
+        def card(p: dict) -> dict:
+            out = simplify({**p, **full.get(p["paperId"], {})})
+            # an "influential" citation in Semantic Scholar's sense: one paper builds on the other
+            out["strong"] = bool(p.get("_influential"))
+            return out
+
+        return {
+            "found": True,
+            "at": now,
+            "paper": {"paperId": pid, "title": me.get("title"), "year": me.get("year"), "citations": me.get("citationCount") or 0},
+            "groups": [
+                {"kind": "similar", "papers": [card(p) for p in similar]},
+                {"kind": "background", "papers": [card(p) for p in background]},
+                {"kind": "followup", "papers": [card(p) for p in followup]},
+            ],
+        }
+
+    async def add_related(self, sha: str, paper_id: str) -> dict:
+        """Add one related paper to the library, in the same folder as the paper it was found from."""
+        self._need_scholar()
+        hit = self.store.cache_get(_key("related", sha, ["groups"])) or {}
+        paper = next((p for g in hit.get("groups", []) for p in g["papers"] if p.get("paperId") == paper_id), None)
+        if not paper:
+            raise ValueError("그 논문을 관련 논문에서 찾지 못했어요. 목록을 새로 고쳐 주세요.")
+        row = next((p for p in self.store.library() if p["sha"] == sha), None)
+        res = await self._fetch_into_library(paper, row.get("folder") if row else None)
+        # remember which library paper it became, for when the PDF's own title differs from Semantic Scholar's
+        key = _key("related", sha, ["groups"])
+        kept = self.store.cache_get(key)
+        if kept:
+            for g in kept.get("groups", []):
+                for p in g["papers"]:
+                    if p.get("paperId") == paper_id:
+                        p["librarySha"] = res["sha"]
+            self.store.cache_put(key, kept)
+        return res
 
     async def cite_explain(self, sha: str, ns: list[int], sid: str | None, model: str = "haiku") -> dict:
         """Why the paper cites these works at this spot, from the sentence and what each cited paper is about."""
@@ -662,16 +835,86 @@ class Service:
 
     # figures in the open paper --------------------------------------------------------
     async def paper_figures(self, sha: str) -> dict:
-        """Where each figure sits, found once per paper."""
+        """Where each figure, table and numbered equation sits, found once per paper."""
         key = _key("figs", sha, ["boxes"])
         figs = self.store.cache_get(key)
+        path = None
         if figs is None:
             from . import figures
 
             path = self.paper_path(sha)
             figs = await asyncio.get_running_loop().run_in_executor(None, figures.locate, path)
             self.store.cache_put(key, figs)
-        return {"figures": figs}
+        okey = _key("objs", sha, ["tables", "equations"])
+        objs = self.store.cache_get(okey)
+        if objs is None:
+            from . import objects
+
+            path = path or self.paper_path(sha)
+            try:
+                objs = await asyncio.get_running_loop().run_in_executor(None, objects.locate, path)
+            except Exception as e:  # noqa: BLE001  figures still show when tables cannot be read
+                log.warning("tables and equations for %s failed: %s", sha[:12], e)
+                objs = {"tables": [], "equations": []}
+            self.store.cache_put(okey, objs)
+        return {"figures": figs, "tables": objs["tables"], "equations": objs["equations"]}
+
+    async def explain_table(self, sha: str, n: str, model: str = DEFAULT_MODEL) -> dict:
+        """Claude looks at one table, with its caption and the sentences that cite it."""
+        from . import figures
+
+        tab = next((t for t in (await self.paper_figures(sha))["tables"] if t["n"] == n), None)
+        if not tab:
+            raise KeyError(n)
+        mentions = _mentions(self._map(sha), TABLE_REF, n)
+        key = _key("tabx", sha, [n])
+        out = self.store.cache_get(key)
+        if out is None:
+            png = await asyncio.get_running_loop().run_in_executor(None, figures.render, self.paper_path(sha), tab["page"], tab["rect"])
+            res = await self.brain.json(
+                prompts.TABLE_SYSTEM,
+                prompts.TABLE_TASK.format(n=n, caption=tab["caption"], mentions="\n".join(f"[{s.id}] {s.text}" for s in mentions[:12]) or "(none)"),
+                prompts.FIGURE_SCHEMA,
+                model,
+                images=[(png, "image/png")],
+            )
+            out = {k: str(res.get(k) or "").strip() for k in ("what", "read", "finding", "caveat")}
+            self.store.cache_put(key, out)
+        return {"n": n, **out, "mentions": [s.id for s in mentions]}
+
+    async def explain_equation(self, sha: str, n: str, model: str = DEFAULT_MODEL) -> dict:
+        """Claude looks at one numbered equation, with the sentences around it, where its symbols are usually defined."""
+        from . import figures
+
+        eq = next((e for e in (await self.paper_figures(sha))["equations"] if e["n"] == n), None)
+        if not eq:
+            raise KeyError(n)
+        pm = self._map(sha)
+        mentions = _mentions(pm, EQUATION_REF, n)
+        around = _around(pm, eq["page"], eq["rect"])
+        key = _key("eqx", sha, [n])
+        out = self.store.cache_get(key)
+        if out is None:
+            png = await asyncio.get_running_loop().run_in_executor(None, figures.render, self.paper_path(sha), eq["page"], eq["rect"], 1200)
+            res = await self.brain.json(
+                prompts.EQUATION_SYSTEM,
+                prompts.EQUATION_TASK.format(
+                    n=n,
+                    context="\n".join(f"[{s.id}] {s.text}" for s in around) or "(none)",
+                    mentions="\n".join(f"[{s.id}] {s.text}" for s in mentions[:10] if s not in around) or "(none)",
+                ),
+                prompts.EQUATION_SCHEMA,
+                model,
+                images=[(png, "image/png")],
+            )
+            symbols = [
+                {"symbol": str(x.get("symbol") or "").strip(), "meaning": str(x.get("meaning") or "").strip()}
+                for x in (res.get("symbols") or [])
+                if isinstance(x, dict) and x.get("symbol")
+            ][:8]
+            out = {"what": str(res.get("what") or "").strip(), "symbols": symbols, "read": str(res.get("read") or "").strip(), "role": str(res.get("role") or "").strip()}
+            self.store.cache_put(key, out)
+        return {"n": n, **out, "mentions": [s.id for s in mentions], "around": [s.id for s in around]}
 
     async def explain_figure(self, sha: str, n: str, model: str = DEFAULT_MODEL) -> dict:
         """Claude looks at one figure, with its caption and the sentences that cite it."""
@@ -745,6 +988,47 @@ BACK_MATTER = re.compile(
     r"availability of data|funding|references|bibliography|additional information|supplementary|ethics|reporting summary",
     re.I,
 )
+
+
+TABLE_REF = r"\b(?:Tables?|Tab\.)\s*"
+EQUATION_REF = r"\b(?:Eqs?\.|Eqns?\.|Equations?)\s*\(?"
+
+
+def _mentions(pm: PaperMap, prefix: str, n: str) -> list:
+    """Body sentences that point at table or equation n: 'Table 3', 'Eq. (3)', 'Equation 3'."""
+    pat = re.compile(prefix + re.escape(n) + r"(?![0-9])", re.I)
+    out = []
+    for x in pm.sentences:
+        if x.kind != "body":
+            continue
+        for m in pat.finditer(x.text):
+            before = x.text[max(0, m.start() - 24): m.start()].lower()
+            if "suppl" in before or "extended data" in before:
+                continue
+            out.append(x)
+            break
+    return out
+
+
+def _around(pm: PaperMap, page: int, rect: list[float], before: int = 3, after: int = 3) -> list:
+    """Body sentences just before and after a spot on a page, in reading order."""
+    x0, y0, x1, y1 = rect
+    body = [s for s in pm.sentences if s.kind == "body"]
+    cut = None
+    for i, s in enumerate(body):
+        r = next((r for r in s.rects if r[0] == page), None)
+        if r is None:
+            if s.page > page:
+                cut = i
+                break
+            continue
+        # the first sentence that starts below the spot, in its column
+        if r[2] >= y1 - 2 and r[1] < x1 and r[3] > x0:
+            cut = i
+            break
+    if cut is None:
+        cut = len(body)
+    return body[max(0, cut - before): cut + after]
 
 
 def _figure_mentions(pm: PaperMap, n: str) -> list:

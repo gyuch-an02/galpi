@@ -1,6 +1,6 @@
 // Talks to the Galpi engine: on the PC, the Python program the app starts on 127.0.0.1;
 // on the phone, the same engine on the paired PC, reached over Tailscale with the phone's own token.
-import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureBox, FigureExplain, SectionExplain, RemoteStatus } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureExplain, SectionExplain, RemoteStatus, PaperObjects, EquationExplain, Related } from "./types";
 
 export interface EngineInfo {
   /** e.g. http://127.0.0.1:47813, or the PC's Tailscale address on the phone */
@@ -203,8 +203,12 @@ export const api = {
   remoteCode: () => call<RemoteStatus>("POST", "/remote/code", {}),
   revokeDevice: (id: string) => call<RemoteStatus>("DELETE", `/remote/devices/${encodeURIComponent(id)}`),
   explainSection: (sha: string, sid: string) => call<SectionExplain>("POST", `/papers/${sha}/sections/${encodeURIComponent(sid)}/explain`, {}),
-  paperFigures: (sha: string) => call<{ figures: FigureBox[] }>("GET", `/papers/${sha}/figures`),
+  paperFigures: (sha: string) => call<PaperObjects>("GET", `/papers/${sha}/figures`),
   explainFigure: (sha: string, n: string) => call<FigureExplain>("POST", `/papers/${sha}/figures/${encodeURIComponent(n)}/explain`, {}),
+  explainTable: (sha: string, n: string) => call<FigureExplain>("POST", `/papers/${sha}/tables/${encodeURIComponent(n)}/explain`, {}),
+  explainEquation: (sha: string, n: string) => call<EquationExplain>("POST", `/papers/${sha}/equations/${encodeURIComponent(n)}/explain`, {}),
+  related: (sha: string, refresh = false) => call<Related>("GET", `/papers/${sha}/related${refresh ? "?refresh=1" : ""}`),
+  addRelated: (sha: string, paperId: string) => call<{ sha: string; path: string; already: boolean }>("POST", `/papers/${sha}/related/add`, { paperId }),
   translations: (sha: string) => call<WholeTranslation>("GET", `/papers/${sha}/translate-all`),
   translateAll: (sha: string) => call<WholeTranslation>("POST", `/papers/${sha}/translate-all`, {}),
   async fileUrl(sha: string) {

@@ -285,6 +285,33 @@ export type WholeTranslation = {
 
 /** a figure found in the open PDF: its number, page and box in PDF points */
 export type FigureBox = { n: string; page: number; rect: [number, number, number, number]; caption: string };
+export type EquationBox = { n: string; page: number; rect: [number, number, number, number] };
+/** the figures, tables and numbered equations of the open paper, each with a G that explains it */
+export type PaperObjects = { figures: FigureBox[]; tables: FigureBox[]; equations: EquationBox[] };
+export type ObjectKind = "figure" | "table" | "equation";
+export type EquationExplain = {
+  n: string;
+  what: string;
+  symbols: { symbol: string; meaning: string }[];
+  read: string;
+  role: string;
+  mentions: string[];
+  around: string[];
+};
+
+/** a paper related to the open one, from Semantic Scholar */
+export interface RelatedPaper extends ScholarPaper {
+  /** the citation is one Semantic Scholar counts as influential: one paper builds on the other */
+  strong: boolean;
+  inLibrary: string | null;
+}
+export type RelatedKind = "similar" | "background" | "followup";
+export type Related = {
+  found: boolean;
+  at: number;
+  paper?: { paperId: string; title: string; year: number | null; citations: number };
+  groups: { kind: RelatedKind; papers: RelatedPaper[] }[];
+};
 export type FigureExplain = { n: string; what: string; read: string; finding: string; caveat: string; mentions: string[] };
 
 /** what one section does and what to take from it, made when the reader reaches it */

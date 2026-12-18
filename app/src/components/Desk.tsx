@@ -5,11 +5,11 @@ import { api, isPhone } from "../engine";
 import { pdfBytes } from "../lib/offline";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
-import type { Analysis, CitationMarker, Facet, Rect, RefEntry, WholeTranslation, FigureBox } from "../types";
+import type { Analysis, CitationMarker, Facet, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
 import { GMark, Icon, IconButton, Menu, PAPER_REF_SCALE, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited, type CiteHandlers } from "./Cited";
 import { RefPop } from "./RefPop";
-import { FigPop } from "./FigPop";
+import { FigPop, OBJECT_NAME } from "./FigPop";
 import { reducedMotion } from "../lib/motion";
 
 export interface CiteMark {
@@ -54,6 +54,69 @@ function loadMarks(sha: string): Record<string, Facet> {
   }
 }
 
+type FocusUnit = "section" | "paragraph";
+const NO_OBJECTS: PaperObjects = { figures: [], tables: [], equations: [] };
+
+/** A figure, table or equation, with the sentence nearest to it and the sentences that name it. */
+type Placed = { kind: ObjectKind; n: string; page: number; rect: [number, number, number, number]; near: string | null; mentions: string[] };
+
+const NAMED: Record<ObjectKind, RegExp> = {
+  figure: /\bFig(?:ure)?s?\.?\s*(\d{1,2})(?![0-9])/gi,
+  table: /\bTab(?:le)?s?\.?\s*(\d{1,2}|[IVX]{1,4})(?![0-9])/gi,
+  equation: /\b(?:Eqs?|Eqns?|Equations?)\.?\s*\(?(\d{1,3}[a-z]?)\)?/gi,
+};
+
+function placeObjects(idx: PaperIndex, objs: PaperObjects): Placed[] {
+  const all: Omit<Placed, "near" | "mentions">[] = [
+    ...objs.figures.map((o) => ({ kind: "figure" as const, n: o.n, page: o.page, rect: o.rect })),
+    ...objs.tables.map((o) => ({ kind: "table" as const, n: o.n, page: o.page, rect: o.rect })),
+    ...objs.equations.map((o) => ({ kind: "equation" as const, n: o.n, page: o.page, rect: o.rect })),
+  ];
+  if (!all.length) return [];
+  const named = new Map<string, string[]>();
+  for (const x of idx.map.sentences) {
+    // a caption names its own figure or table at its start, so reading the caption keeps the picture clear
+    if (x.kind === "caption") {
+      const m = /^(Fig(?:ure)?|Table|Tab)\.?\s*(\d{1,2}|[IVX]{1,4})/i.exec(x.text);
+      if (m) {
+        const key = `${/^t/i.test(m[1]) ? "table" : "figure"}:${m[2].toUpperCase()}`;
+        named.set(key, [...(named.get(key) ?? []), x.id]);
+      }
+      continue;
+    }
+    if (x.kind !== "body") continue;
+    for (const kind of ["figure", "table", "equation"] as const) {
+      for (const m of x.text.matchAll(NAMED[kind])) {
+        const key = `${kind}:${m[1].toUpperCase()}`;
+        const list = named.get(key) ?? [];
+        if (list[list.length - 1] !== x.id) list.push(x.id);
+        named.set(key, list);
+      }
+    }
+  }
+  return all.map((o) => {
+    // the body line closest to the object on its page, counting only lines beside it in its column
+    let near: string | null = null;
+    let best = Infinity;
+    const [x0, y0, x1, y1] = o.rect;
+    for (const x of idx.byPage[o.page] ?? []) {
+      if (x.kind !== "body") continue;
+      for (const r of x.rects) {
+        if (r[0] !== o.page || Math.min(r[3], x1) - Math.max(r[1], x0) <= 0) continue;
+        const d = r[4] < y0 ? y0 - r[4] : r[2] > y1 ? r[2] - y1 : 0;
+        if (d < best) {
+          best = d;
+          near = x.id;
+        }
+      }
+    }
+    return { ...o, near, mentions: named.get(`${o.kind}:${o.n.toUpperCase()}`) ?? [] };
+  });
+}
+
+/** A sentence line lies inside an object's box. */
+const within = (r: Rect, box: [number, number, number, number]) => r[1] >= box[0] - 2 && r[3] <= box[2] + 2 && r[2] >= box[1] - 2 && r[4] <= box[3] + 2;
+
 export function Desk(props: {
   sha: string;
   idx: PaperIndex;
@@ -90,6 +153,12 @@ export function Desk(props: {
   const [hlMenu, setHlMenu] = useState(false);
   const [trMenu, setTrMenu] = useState(false);
   const [focus, setFocus] = useState(false);
+  const [focusMenu, setFocusMenu] = useState(false);
+  const [focusUnit, setFocusUnitState] = useState<FocusUnit>(() => (localStorage.getItem("galpi:focus-unit") === "paragraph" ? "paragraph" : "section"));
+  const setFocusUnit = (u: FocusUnit) => {
+    setFocusUnitState(u);
+    localStorage.setItem("galpi:focus-unit", u);
+  };
   const [finding, setFinding] = useState(false);
   const [query, setQuery] = useState("");
   const [findAt, setFindAt] = useState(-1);
@@ -568,21 +637,23 @@ export function Desk(props: {
   const popLinks = { exists: (id: string) => idx.byId.has(id), onHover: setPopCite, onJump: goSentence } satisfies Omit<CiteHandlers, "numbers">;
 
   // ---- figures: a G at each one's corner opens Claude's explanation -----------------------
-  const [figs, setFigs] = useState<FigureBox[]>([]);
-  // which figure's explanation is open, and which way it opens so it stays on screen
-  const [figPop, setFigPop] = useState<{ n: string; up: boolean; room: number } | null>(null);
+  const [objs, setObjs] = useState<PaperObjects>(NO_OBJECTS);
+  // which explanation is open (a figure, table or equation), and which way it opens so it stays on screen
+  const [figPop, setFigPop] = useState<{ kind: ObjectKind; n: string; up: boolean; room: number } | null>(null);
   useEffect(() => {
     let dead = false;
-    setFigs([]);
+    setObjs(NO_OBJECTS);
     setFigPop(null);
     api.paperFigures(sha).then(
-      (r) => !dead && setFigs(r.figures),
+      (r) => !dead && setObjs({ figures: r.figures ?? [], tables: r.tables ?? [], equations: r.equations ?? [] }),
       () => {},
     );
     return () => {
       dead = true;
     };
   }, [sha]);
+  // every object with where it sits in the text: the sentence nearest to it and the sentences that name it
+  const placed = useMemo(() => placeObjects(idx, objs), [idx, objs]);
 
   const layerRef = useRef(new Map<number, HTMLDivElement>());
   // pop-ups lie on the paper like sticky notes: they grow and shrink with it
@@ -678,7 +749,11 @@ export function Desk(props: {
   const citeById = new Map((popCite ? [...cites, popCite] : cites).map((c) => [c.id, c.n]));
   const matchSet = new Set(matches);
   const selSet = new Set(sel);
-  const inFocus = (id: string) => !focus || idx.sectionOf.get(id) === currentSection;
+  const readingPara = readingSid ? idx.paraOf.get(readingSid) : undefined;
+  const inFocus = (id: string) =>
+    !focus || (focusUnit === "paragraph" ? readingPara !== undefined && idx.paraOf.get(id) === readingPara : idx.sectionOf.get(id) === currentSection);
+  // a figure, table or equation stays clear when it sits in the part being read or that part names it
+  const objInFocus = (o: Placed) => !focus || (o.near !== null && inFocus(o.near)) || o.mentions.some(inFocus);
   const readingSent = readingSid ? idx.byId.get(readingSid) : null;
   const curHeading = currentSection ? idx.byId.get(currentSection) : null;
 
@@ -689,12 +764,22 @@ export function Desk(props: {
     const [pw] = pages[p];
     const out: React.ReactNode[] = [];
     const sents = idx.byPage[p] ?? [];
+    const pageObjs = placed.filter((o) => o.page === p);
+    if (focus) {
+      for (const o of pageObjs) {
+        if (objInFocus(o)) continue;
+        const [x0, y0, x1, y1] = o.rect;
+        out.push(<div key={`vo${o.kind}${o.n}`} className="veil" style={{ left: x0 * s, top: y0 * s, width: (x1 - x0) * s, height: (y1 - y0) * s }} />);
+      }
+    }
     for (const x of sents) {
       const rs = rectsOn(x.rects, p);
       const f = hlById.get(x.id);
       const cite = citeById.get(x.id);
       const strong = cite !== undefined || trHover === x.id;
-      if (focus && !inFocus(x.id)) {
+      // text inside a table or equation follows that object, which is veiled (or not) as a whole
+      const inside = focus && rs.length > 0 && pageObjs.some((o) => rs.every((r) => within(r, o.rect)));
+      if (focus && !inside && !inFocus(x.id)) {
         boxesOnPage(rs, p, s, 2).forEach((b, i) => out.push(<div key={`v${x.id}${i}`} className="veil" style={b} />));
         continue;
       }
@@ -822,10 +907,9 @@ export function Desk(props: {
         );
       }
     }
-    // a G at the top-left corner of each figure: in the margin beside it if that is empty,
-    // else just above it, else inside the corner
-    for (const f of figs) {
-      if (f.page !== p) continue;
+    // a G at the top-left corner of each figure, table and equation: in the margin beside it if that
+    // is empty, else just above it, else inside the corner
+    for (const f of pageObjs) {
       const size = 30 / s;
       const [x0, y0] = f.rect;
       const spots = [
@@ -838,15 +922,16 @@ export function Desk(props: {
         c.y >= 2 / s &&
         !sents.some((o) => rectsOn(o.rects, p).some((r) => r[1] < c.x + size && r[3] > c.x && r[2] < c.y + size && r[4] > c.y));
       const spot = spots.find(free) ?? spots[2];
-      const open = figPop?.n === f.n;
+      const open = figPop?.kind === f.kind && figPop.n === f.n;
+      const label = `${OBJECT_NAME[f.kind](f.n)} 설명 보기`;
       out.push(
         <button
-          key={`fig${f.n}`}
+          key={`${f.kind}${f.n}`}
           type="button"
           className={`fig-g ${open ? "on" : ""}`}
-          aria-label={`Figure ${f.n} 설명 보기`}
+          aria-label={label}
           aria-expanded={open}
-          title={`Figure ${f.n} 설명 보기`}
+          title={label}
           style={{ left: spot.x * s, top: spot.y * s }}
           onClick={(e) => {
             e.stopPropagation();
@@ -854,7 +939,7 @@ export function Desk(props: {
             setTerm(null);
             setRefPop(null);
             if (open) return setFigPop(null);
-            setFigPop({ n: f.n, ...roomFrom(e.currentTarget, 420 * popK) });
+            setFigPop({ kind: f.kind, n: f.n, ...roomFrom(e.currentTarget, 420 * popK) });
           }}
         >
           <GMark size={22} />
@@ -1021,7 +1106,7 @@ export function Desk(props: {
   };
 
   const figUi = (p: number) => {
-    const f = figPop ? figs.find((x) => x.n === figPop.n) : undefined;
+    const f = figPop ? placed.find((x) => x.kind === figPop.kind && x.n === figPop.n) : undefined;
     if (!f || !figPop || f.page !== p) return null;
     const [pw, ph] = pages[p];
     const btn = layerRef.current.get(p)?.querySelector<HTMLElement>(`.fig-g[aria-expanded="true"]`);
@@ -1031,9 +1116,10 @@ export function Desk(props: {
     const left = popLeft(p, bx, 440 * popK);
     return (
       <FigPop
-        key={`fig${f.n}`}
+        key={`${f.kind}${f.n}`}
         sha={sha}
-        fig={f}
+        kind={f.kind}
+        n={f.n}
         left={left}
         top={figPop.up ? undefined : by + 36}
         bottom={figPop.up ? ph * s - by + 6 : undefined}
@@ -1212,10 +1298,51 @@ export function Desk(props: {
                 )}
               </Menu>
             </div>
-            <button type="button" className="tog" title="집중" aria-pressed={focus} disabled={!currentSection} onClick={() => setFocus((v) => !v)}>
-              <Icon name="eye_tracking" size={18} />
-              <span className="tlabel">집중</span>
-            </button>
+            <div style={{ position: "relative" }}>
+              <button
+                type="button"
+                className="tog"
+                title={focusUnit === "paragraph" ? "읽는 문단만 남기고 흐리게" : "읽는 절만 남기고 흐리게"}
+                aria-pressed={focus}
+                aria-expanded={focusMenu}
+                disabled={!currentSection}
+                onClick={() => setFocusMenu((v) => !v)}
+              >
+                <Icon name="eye_tracking" size={18} />
+                <span className="tlabel">집중</span>
+                <span className="caret">
+                  <Icon name="chevron_down" size={12} />
+                </span>
+              </button>
+              <Menu open={focusMenu} onClose={() => setFocusMenu(false)} label="집중" className="below focus-menu">
+                <button type="button" role="menuitemcheckbox" aria-checked={focus} onClick={() => setFocus((v) => !v)}>
+                  <span style={{ width: 16, display: "flex" }}>{focus && <Icon name="checkmark" size={16} />}</span>
+                  읽는 곳만 남기기
+                </button>
+                <div className="seg" role="radiogroup" aria-label="남길 범위" style={{ margin: "4px 4px 2px" }}>
+                  {(
+                    [
+                      ["section", "절"],
+                      ["paragraph", "문단"],
+                    ] as const
+                  ).map(([u, l]) => (
+                    <button
+                      key={u}
+                      type="button"
+                      role="radio"
+                      aria-checked={focusUnit === u}
+                      onClick={() => {
+                        setFocusUnit(u);
+                        setFocus(true);
+                      }}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+                <p className="menu-note">다른 곳의 그림과 표도 흐려지고, 읽는 곳에서 말하는 그림과 표는 남아요.</p>
+              </Menu>
+            </div>
             </div>
             <span className="sep" aria-hidden="true" />
             <IconButton icon="search" label="찾기" onClick={() => setFinding(true)} />

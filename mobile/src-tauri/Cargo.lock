@@ -1042,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "galpi-mobile"
-version = "0.1.18"
+version = "0.1.19"
 dependencies = [
  "serde_json",
  "tauri",

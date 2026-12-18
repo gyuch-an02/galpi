@@ -358,6 +358,20 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
     async def explain_figure(request):
         return web.json_response(await service.explain_figure(request.match_info["sha"], request.match_info["n"]))
 
+    async def related(request):
+        force = request.query.get("refresh") == "1"
+        return web.json_response(await service.related(request.match_info["sha"], force))
+
+    async def related_add(request):
+        body = await request.json()
+        return web.json_response(await service.add_related(request.match_info["sha"], str(body.get("paperId") or "")))
+
+    async def explain_table(request):
+        return web.json_response(await service.explain_table(request.match_info["sha"], request.match_info["n"]))
+
+    async def explain_equation(request):
+        return web.json_response(await service.explain_equation(request.match_info["sha"], request.match_info["n"]))
+
     async def translations(request):
         return web.json_response(service.translations(request.match_info["sha"]))
 
@@ -424,6 +438,10 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
     r.add_get("/papers/{sha}/figures", paper_figures)
     r.add_post("/papers/{sha}/sections/{sid}/explain", explain_section)
     r.add_post("/papers/{sha}/figures/{n}/explain", explain_figure)
+    r.add_post("/papers/{sha}/tables/{n}/explain", explain_table)
+    r.add_get("/papers/{sha}/related", related)
+    r.add_post("/papers/{sha}/related/add", related_add)
+    r.add_post("/papers/{sha}/equations/{n}/explain", explain_equation)
     r.add_post("/papers/{sha}/translate-all", translate_all)
     r.add_route("OPTIONS", "/{tail:.*}", health)
     return app

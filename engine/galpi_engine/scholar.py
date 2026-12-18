@@ -272,6 +272,48 @@ class Scholar:
                 out.append(p)
         return out
 
+    # ---- papers related to one paper ------------------------------------------------
+    async def paper(self, ident: str) -> dict | None:
+        """One paper by an id Semantic Scholar knows: 'DOI:…', 'ARXIV:…' or a paperId."""
+        p = await self._call("GET", f"/paper/{ident}", {"fields": FEED_FIELDS})
+        return p if isinstance(p, dict) and p.get("paperId") else None
+
+    LIGHT = "isInfluential,paperId,title,year,citationCount"
+
+    async def _links(self, paper_id: str, way: str, limit: int) -> list[dict]:
+        """Papers this one cites ('references') or that cite it ('citations'), with just enough to rank them."""
+        res = await self._call("GET", f"/paper/{paper_id}/{way}", {"fields": self.LIGHT, "limit": limit})
+        key = "citedPaper" if way == "references" else "citingPaper"
+        out = []
+        for c in (res or {}).get("data", []) if isinstance(res, dict) else []:
+            p = c.get(key) or {}
+            if p.get("paperId") and p.get("title"):
+                p["_influential"] = bool(c.get("isInfluential"))
+                out.append(p)
+        return out
+
+    async def references(self, paper_id: str, limit: int = 1000) -> list[dict]:
+        return await self._links(paper_id, "references", limit)
+
+    async def cited_by(self, paper_id: str, limit: int = 1000) -> list[dict]:
+        return await self._links(paper_id, "citations", limit)
+
+    async def details(self, ids: list[str]) -> dict[str, dict]:
+        """Full records, with Semantic Scholar's one-sentence summary, for up to a few hundred papers in one request."""
+        if not ids:
+            return {}
+        res = await self._call("POST", "/paper/batch", {"fields": FEED_FIELDS + ",tldr"}, {"ids": ids[:400]})
+        return {p["paperId"]: p for p in res if p and p.get("paperId")} if isinstance(res, list) else {}
+
+    async def for_paper(self, paper_id: str, limit: int = 12) -> list[dict]:
+        """Papers like this one: recent ones first, the whole computer-science pool when there are none."""
+        for pool in ("recent", "all-cs"):
+            res = await self._call("GET", f"{REC_API}/papers/forpaper/{paper_id}", {"fields": FEED_FIELDS, "limit": limit, "from": pool})
+            recs = (res or {}).get("recommendedPapers", []) if isinstance(res, dict) else []
+            if recs:
+                return recs
+        return []
+
     # ---- open PDFs -----------------------------------------------------------
     async def download_pdf(self, url: str, dest_dir: Path, title: str) -> Path:
         """Save an open-access PDF into Galpi's papers folder. Refuses anything that is not a PDF."""

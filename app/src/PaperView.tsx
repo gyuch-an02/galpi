@@ -276,6 +276,11 @@ export function PaperView(props: {
       {showSide && (
         <SideWrap narrow={narrow} drawerRef={drawerRef}>
         <Sidebar
+          sha={sha}
+          onOpenPaper={(p) => {
+            if (narrow) setDrawer(false);
+            props.onOpenPaper(p);
+          }}
           idx={idx}
           analysis={analysis}
           analysisState={analysisState}
