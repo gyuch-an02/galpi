@@ -1,6 +1,6 @@
 [package]
 name = "galpi-mobile"
-version = "0.1.24"
+version = "0.1.25"
 description = "Galpi for Android"
 authors = ["Gyuchan An"]
 edition = "2021"

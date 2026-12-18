@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -85,27 +86,32 @@ def _no_window() -> dict:
 
 
 class SignIn:
-    """Anthropic's sign-in, run by Claude Code without a console window.
+    """Anthropic's sign-in, run by Claude Code.
 
     Claude Code opens the browser on Anthropic's sign-in page and finishes by itself when the page
-    hands back to it. Galpi only reads the page address that Claude Code prints, so the user can
-    open it again if no browser came up. Nothing typed for the sign-in passes through Galpi: when
-    Anthropic's page asks to paste a code, that happens in Claude Code's own window (``console``).
+    hands back to this PC (a localhost address that Claude Code listens on). Galpi only watches for
+    it to end. Nothing typed for the sign-in passes through Galpi: when Anthropic's page shows a code
+    to paste, the user signs in again in Claude Code's own window (``console``) and pastes it there.
     """
 
-    URL = re.compile(r"https://\S+")
     TIMEOUT = 15 * 60
 
     def __init__(self):
         self.proc: subprocess.Popen | None = None
-        self.url: str | None = None
+        self.console = False
         self.started = 0.0
         self.failed: str | None = None
+        self.tail: deque[str] = deque(maxlen=8)
 
     def start(self, cli: str, console: bool = False) -> dict:
+        p = self.proc
+        if p and p.poll() is None and self.console == console and time.time() - self.started < self.TIMEOUT:
+            # A second click must not end the sign-in whose page is already open in the browser.
+            return self.state()
         self.cancel()
-        self.url = None
         self.failed = None
+        self.tail.clear()
+        self.console = console
         self.started = time.time()
         if console:
             flags = {"creationflags": 0x00000010} if os.name == "nt" else {}  # CREATE_NEW_CONSOLE
@@ -126,26 +132,37 @@ class SignIn:
         return self.state()
 
     def _read(self, proc: subprocess.Popen) -> None:
+        """Keep Claude Code's last lines, so a failed sign-in can say why (page addresses left out)."""
         assert proc.stdout is not None
         for line in proc.stdout:
-            m = self.URL.search(line)
-            if m and "oauth" in m.group(0) and proc is self.proc:
-                self.url = m.group(0).rstrip(").,")
+            if proc is not self.proc:
+                continue
+            text = line.split("prompted >", 1)[-1].strip()
+            if text and "http" not in text:
+                self.tail.append(text[:200])
+                log.info("claude auth login: %s", text[:200])
+
+    def _reason(self) -> str:
+        if self.console:
+            return "Claude Code 창에서 로그인을 마치지 못했어요. 다시 시도해 주세요."
+        said = next((t for t in reversed(self.tail) if re.search(r"log in|login|error|fail", t, re.I)), None)
+        base = "로그인을 마치지 못했어요. 다시 시도하거나 Claude Code 창에서 로그인해 주세요."
+        return f"{base} (Claude Code: {said})" if said else base
 
     def state(self) -> dict:
         p = self.proc
         if not p:
-            return {"state": "idle"}
+            return {"state": "failed", "error": self.failed} if self.failed else {"state": "idle"}
         code = p.poll()
         if code is None:
             if time.time() - self.started > self.TIMEOUT:
                 self.cancel()
-                self.failed = "로그인을 15분 동안 마치지 않아 멈췄어요."
+                self.failed = "로그인을 15분 동안 마치지 않아 멈췄어요. 다시 시도해 주세요."
                 return {"state": "failed", "error": self.failed}
-            return {"state": "waiting", "url": self.url}
+            return {"state": "waiting", "console": self.console}
         if code == 0:
             return {"state": "done"}
-        return {"state": "failed", "error": self.failed or "로그인을 마치지 못했어요. 다시 시도해 주세요."}
+        return {"state": "failed", "error": self.failed or self._reason()}
 
     def cancel(self) -> None:
         p, self.proc = self.proc, None
@@ -169,10 +186,15 @@ class ClaudeBrain:
             return {"cli": None, "loggedIn": False, "reason": "npm_only" if npm_shim_only() else "missing_cli"}
         try:
             out = subprocess.run([cli, "auth", "status", "--json"], capture_output=True, text=True, timeout=20, **_no_window())
-            data = json.loads(out.stdout or "{}")
+            raw = out.stdout or ""
+            # Claude Code may print a notice around the JSON (an update, a warning); read the object itself.
+            a, b = raw.find("{"), raw.rfind("}")
+            data = json.loads(raw[a : b + 1]) if 0 <= a < b else {}
         except Exception as e:  # noqa: BLE001
-            return {"cli": cli, "loggedIn": False, "reason": f"status failed: {e}"}
+            return {"cli": cli, "loggedIn": False, "reason": f"status failed: {e}", "signin": self.signin.state()}
         logged = bool(data.get("loggedIn"))
+        if logged and self.signin.proc and not self.signin.console:
+            self.signin.cancel()  # signed in; a sign-in still waiting (on a pasted code) is no longer needed
         account = {k: data[k] for k in ("email", "emailAddress", "accountEmail", "orgName", "organizationName", "subscriptionType") if data.get(k)}
         return {
             "cli": cli,
@@ -359,20 +381,25 @@ class FakeBrain:
         self.workdir = workdir
 
     logged_in = os.environ.get("GALPI_FAKE_LOGGED_OUT") != "1"
+    # GALPI_FAKE_SIGNIN=stuck: a sign-in in the browser never comes back; only Claude Code's window finishes
+    _stuck = os.environ.get("GALPI_FAKE_SIGNIN") == "stuck"
     _signin_at = 0.0
+    _console = False
 
     def status(self) -> dict:
-        if not self.logged_in and self._signin_at and time.time() - self._signin_at > 3:
+        finishes = FakeBrain._console or not FakeBrain._stuck
+        if not self.logged_in and self._signin_at and finishes and time.time() - self._signin_at > 3:
             FakeBrain.logged_in = True
             FakeBrain._signin_at = 0.0
         if self.logged_in:
             return {"cli": "fake", "loggedIn": True, "authMethod": "claude.ai", "account": {"email": "you@example.com"}, "reason": None, "signin": {"state": "idle"}}
-        waiting = {"state": "waiting", "url": "https://claude.ai/oauth/authorize?example"} if self._signin_at else {"state": "idle"}
+        waiting = {"state": "waiting", "console": FakeBrain._console} if self._signin_at else {"state": "idle"}
         return {"cli": "fake", "loggedIn": False, "authMethod": "none", "account": {}, "reason": "logged_out", "signin": waiting}
 
     def login(self, console: bool = False) -> dict:
         FakeBrain._signin_at = time.time()
-        return {"state": "waiting", "url": None}
+        FakeBrain._console = console
+        return {"state": "waiting", "console": console}
 
     def cancel_login(self) -> dict:
         FakeBrain._signin_at = 0.0

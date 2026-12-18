@@ -345,8 +345,9 @@ def test_reading_goal_streak_levels_and_recall(service, monkeypatch):
     assert P.summary()["week"]["quizzes"] == 1
 
 
-def test_signin_reads_the_page_address_and_finishes(tmp_path):
-    """The sign-in runs without a console; Galpi only reads the address Claude Code prints."""
+def test_signin_waits_without_a_console_and_finishes(tmp_path):
+    """The sign-in runs without a console and ends when Claude Code ends. The address Claude Code
+    prints is not offered: it leads to a page that shows a code to paste, which Galpi never takes."""
     import sys
     import time
 
@@ -366,12 +367,8 @@ def test_signin_reads_the_page_address_and_finishes(tmp_path):
     s = SignIn()
     assert s.state() == {"state": "idle"}
     s.start(str(cli))
-    for _ in range(40):
-        if s.state().get("url"):
-            break
-        time.sleep(0.05)
-    st = s.state()
-    assert st["state"] == "waiting" and st["url"].startswith("https://claude.ai/oauth/authorize")
+    time.sleep(0.3)
+    assert s.state() == {"state": "waiting", "console": False}
     time.sleep(1.5)
     assert s.state()["state"] == "done"
     s.start(str(cli))

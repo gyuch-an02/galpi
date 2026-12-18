@@ -83,7 +83,7 @@ export function HelpDialog(props: { onClose: () => void; onTour: (t: TourName) =
         <section className="help-sec">
           <h3>Claude 연결</h3>
           <p>
-            갈피는 이 PC에 설치된 Claude Code의 로그인으로 내 Claude 구독을 써요. 로그인은 Anthropic의 로그인 페이지에서 하고, 갈피는 비밀번호나 토큰을 받지도 저장하지도 않아요. 계정을 바꾸거나 로그아웃하려면 왼쪽 아래 설정을 열어요.
+            갈피는 이 PC에 설치된 Claude Code의 로그인으로 내 Claude 구독을 써요. 로그인은 Anthropic의 로그인 페이지에서 하고, 갈피는 비밀번호나 토큰을 받지도 저장하지도 않아요. 브라우저에 코드가 나오거나 로그인을 마쳤는데도 그대로라면 "Claude Code 창에서 로그인하기"를 눌러 그 창에서 로그인해요. 계정을 바꾸거나 로그아웃하려면 왼쪽 아래 설정을 열어요.
           </p>
         </section>
 

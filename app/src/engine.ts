@@ -149,7 +149,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 export const api = {
   authStatus: () => call<AuthStatus>("GET", "/auth/status"),
   debugLog: () => call<{ log: string }>("GET", "/debug/log"),
-  login: (console = false) => call<{ state: string; url?: string | null }>("POST", "/auth/login", { console }),
+  login: (console = false) => call<{ state: string; console?: boolean }>("POST", "/auth/login", { console }),
   cancelLogin: () => call<{ state: string }>("POST", "/auth/login/cancel"),
   logout: () => call<{ loggedOut: boolean }>("POST", "/auth/logout"),
   recent: () => call<{ papers: RecentPaper[] }>("GET", "/papers/recent"),

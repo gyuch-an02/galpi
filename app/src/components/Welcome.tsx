@@ -1,9 +1,9 @@
 // Connecting Galpi to the reader's Claude account, and the first screen of a new install.
 // The sign-in itself happens on Anthropic's page: Galpi starts Claude Code's sign-in and watches
-// for it to finish. No password, code or token passes through Galpi.
+// for it to finish. No password, code or token passes through Galpi. When Anthropic's page shows a
+// code to paste, the reader signs in in Claude Code's own window instead and pastes it there.
 import { useEffect, useState } from "react";
 import { api } from "../engine";
-import { openExternal } from "../lib/open";
 import type { AuthStatus } from "../types";
 import { Icon, Wordmark } from "../ui";
 
@@ -14,14 +14,29 @@ export function accountLabel(a: AuthStatus | null): string {
   return acc.email || acc.emailAddress || acc.accountEmail || acc.orgName || acc.organizationName || "";
 }
 
-/** While a sign-in is open, check every two seconds whether it finished. */
+/** While a sign-in is open, check every two seconds whether it finished. While signed out, check
+ *  again whenever the reader comes back to Galpi's window, so a sign-in done elsewhere (in Claude
+ *  Code's window or in PowerShell) shows without restarting Galpi. */
 export function useSignInWatch(auth: AuthStatus | null, refresh: () => Promise<unknown>) {
   const waiting = auth?.signin?.state === "waiting";
+  const signedOut = !!auth && !auth.loggedIn;
   useEffect(() => {
     if (!waiting) return;
     const t = setInterval(refresh, 2000);
     return () => clearInterval(t);
   }, [waiting, refresh]);
+  useEffect(() => {
+    if (!signedOut) return;
+    const back = () => {
+      if (document.visibilityState === "visible") refresh();
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, [signedOut, refresh]);
 }
 
 /** Everything needed to connect Claude, for whatever state the PC is in. */
@@ -96,17 +111,22 @@ export function SignInPanel(props: { auth: AuthStatus | null; onRefresh: () => P
       <div className="si">
         <p className="si-line si-wait" role="status">
           <span className="si-spin" aria-hidden="true" />
-          브라우저에 열린 Anthropic 로그인 페이지에서 로그인을 마치면 여기가 저절로 바뀌어요.
+          {sign.console
+            ? "열린 Claude Code 창의 안내를 따라 로그인해 주세요. 브라우저에 코드가 나오면 복사해서 그 창에 붙여 넣고 Enter를 누르면 돼요. 끝나면 여기가 저절로 바뀌어요."
+            : "브라우저에 열린 Anthropic 페이지에서 로그인하고 승인(Authorize)까지 누르면 여기가 저절로 바뀌어요."}
         </p>
-        <div className="si-help">
-          <button type="button" className="inline-link" disabled={!sign.url} onClick={() => sign.url && openExternal(sign.url)}>
-            브라우저가 열리지 않았나요? 로그인 페이지 열기
-          </button>
-          <button type="button" className="inline-link" onClick={() => start(true)}>
-            코드를 붙여 넣으라고 하나요? Claude Code 창에서 로그인하기
-          </button>
-        </div>
+        {!sign.console && (
+          <div className="si-help">
+            <span>브라우저에 코드가 나왔거나, 로그인을 마쳤는데 그대로인가요?</span>
+            <button type="button" className="inline-link" onClick={() => start(true)}>
+              Claude Code 창에서 로그인하기
+            </button>
+          </div>
+        )}
         <div className="si-actions">
+          <button type="button" className="ghost" onClick={recheck} disabled={checking}>
+            {checking ? "확인하는 중이에요" : "로그인했어요, 다시 확인"}
+          </button>
           <button
             type="button"
             className="ghost"
@@ -121,12 +141,13 @@ export function SignInPanel(props: { auth: AuthStatus | null; onRefresh: () => P
       </div>
     );
   }
+  const failed = !!error || sign?.state === "failed";
   return (
     <div className="si">
       {!props.compact && (
         <p className="si-line">로그인은 Anthropic의 로그인 페이지에서 해요. 갈피는 비밀번호나 토큰을 받지도, 저장하지도 않아요. 질문과 요약은 내 Claude 구독 한도 안에서 처리돼요.</p>
       )}
-      {(error || sign?.state === "failed") && (
+      {failed && (
         <p className="si-line si-error" role="alert">
           {error || sign?.error}
         </p>
@@ -136,6 +157,11 @@ export function SignInPanel(props: { auth: AuthStatus | null; onRefresh: () => P
           <Icon name="person" size={18} />
           Claude로 로그인
         </button>
+        {failed && (
+          <button type="button" className="ghost" onClick={() => start(true)}>
+            Claude Code 창에서 로그인하기
+          </button>
+        )}
       </div>
     </div>
   );

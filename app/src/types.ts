@@ -69,8 +69,8 @@ export interface AuthStatus {
   models?: Record<string, string>;
   /** what Claude Code tells about the signed-in account, when it says anything */
   account?: Partial<Record<"email" | "emailAddress" | "accountEmail" | "orgName" | "organizationName" | "subscriptionType", string>>;
-  /** a sign-in started from Galpi: waiting on Anthropic's page, finished, or failed */
-  signin?: { state: "idle" | "waiting" | "done" | "failed"; url?: string | null; error?: string };
+  /** a sign-in started from Galpi: waiting (in the browser, or in Claude Code's own window), finished, or failed */
+  signin?: { state: "idle" | "waiting" | "done" | "failed"; console?: boolean; error?: string };
 }
 
 export interface RecentPaper {
