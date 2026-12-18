@@ -5407,3 +5407,56 @@ html.phone body {
 .note-card {
   max-height: 560px;
 }
+
+/* questions asked in a figure's, table's or equation's pop-up */
+.fig-pop {
+  display: flex;
+  flex-direction: column;
+}
+.fig-pop .fig-body {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.fig-thread {
+  padding: 0;
+}
+.fig-pop .fig-more {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 12px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 12px;
+  background: var(--fill2);
+}
+.fig-pop .fig-more input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1em;
+}
+.fig-pop .note-drop {
+  margin: 10px 0 0;
+}
+.fig-g-count {
+  position: absolute;
+  right: -6px;
+  top: -6px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}

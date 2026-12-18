@@ -731,19 +731,24 @@ class Service:
         valid = {s.id for s in self._map(sha).sentences}
         clean = []
         for n in notes[: self.NOTE_LIMIT]:
-            if not isinstance(n, dict) or n.get("kind") not in ("explain", "translate"):
+            if not isinstance(n, dict) or n.get("kind") not in ("explain", "translate", "figure", "table", "equation"):
                 continue
             ids = [i for i in (n.get("ids") or []) if i in valid][:40]
-            if not ids:
+            obj = n["kind"] in ("figure", "table", "equation")
+            num = str(n.get("n") or "")[:8]
+            if (obj and not num) or (not obj and not ids):
                 continue
             turns = []
             for x in (n.get("thread") or [])[: self.TURN_LIMIT]:
                 if isinstance(x, dict) and str(x.get("q") or "").strip():
                     turns.append({"q": str(x["q"])[:2000], "a": str(x.get("a") or "")[:12000]})
             items = n.get("items")
+            if obj and not turns:
+                continue
             clean.append({
                 "id": str(n.get("id") or "")[:40] or f"n{len(clean)}",
                 "kind": n["kind"],
+                **({"n": num} if obj else {}),
                 "ids": ids,
                 "text": str(n.get("text") or "")[:12000],
                 "items": [{"id": str(i.get("id", "")), "ko": str(i.get("ko", ""))[:4000]} for i in items if isinstance(i, dict)][:40] if isinstance(items, list) else None,
@@ -752,6 +757,60 @@ class Service:
             })
         self.store.set_setting(f"notes:{sha}", clean)
         return {"saved": len(clean)}
+
+    async def object_ask(self, sha: str, kind: str, n: str, thread: list, question: str, model: str = DEFAULT_MODEL) -> dict:
+        """Answer a question asked in a figure's, table's or equation's explanation, with Claude looking at it again."""
+        from . import figures
+
+        question = (question or "").strip()
+        if kind not in ("figure", "table", "equation") or not question:
+            raise ValueError("물을 대상과 질문이 필요해요.")
+        objs = await self.paper_figures(sha)
+        box = next((o for o in objs[{"figure": "figures", "table": "tables", "equation": "equations"}[kind]] if o["n"] == n), None)
+        if not box:
+            raise KeyError(n)
+        pm = self._map(sha)
+        if kind == "figure":
+            seen = await self.explain_figure(sha, n, model)
+            base = " ".join(seen.get(k, "") for k in ("what", "read", "finding", "caveat"))
+            refs = _figure_mentions(pm, n)
+            name, what = f"Figure {n}", "figure"
+        elif kind == "table":
+            seen = await self.explain_table(sha, n, model)
+            base = " ".join(seen.get(k, "") for k in ("what", "read", "finding", "caveat"))
+            refs = _mentions(pm, TABLE_REF, n)
+            name, what = f"Table {n}", "table"
+        else:
+            seen = await self.explain_equation(sha, n, model)
+            syms = "; ".join(f"{x['symbol']}: {x['meaning']}" for x in seen.get("symbols", []))
+            base = " ".join([seen.get("what", ""), syms, seen.get("read", ""), seen.get("role", "")])
+            refs = _around(pm, box["page"], box["rect"]) + [x for x in _mentions(pm, EQUATION_REF, n)]
+            name, what = f"Equation ({n})", "equation"
+        png = await asyncio.get_running_loop().run_in_executor(
+            None, figures.render, self.paper_path(sha), box["page"], box["rect"], *((1200,) if kind == "equation" else ())
+        )
+        turns = [x for x in (thread or []) if isinstance(x, dict) and x.get("q") and x.get("a")][-8:]
+        res = await self.brain.json(
+            prompts.OBJECT_ASK_SYSTEM.format(what=what, paper=numbered_text(pm, limit_chars=PAPER_CHAR_LIMIT)),
+            prompts.OBJECT_ASK_TASK.format(
+                name=name,
+                caption=box.get("caption") or "(none)",
+                mentions="\n".join(f"[{s.id}] {s.text}" for s in refs[:12]) or "(none)",
+                base=base.strip()[:4000] or "(none)",
+                thread="\n\n".join(f"Q: {x['q']}\nA: {x['a']}" for x in turns) or "(none)",
+                question=question[:2000],
+            ),
+            prompts.ANSWER_SCHEMA,
+            model,
+            images=[(png, "image/png")],
+        )
+        answer = str(res.get("answer") or "").strip()
+        valid = {s.id for s in pm.sentences}
+        cites = []
+        for sid in CITE.findall(answer):
+            if sid in valid and sid not in cites:
+                cites.append(sid)
+        return {"text": answer, "cites": cites}
 
     async def note_ask(self, sha: str, ids: list[str], base: str, thread: list, question: str, model: str = DEFAULT_MODEL) -> dict:
         """Answer a question asked inside a note, about the sentences the note is on; the side chat is left alone."""

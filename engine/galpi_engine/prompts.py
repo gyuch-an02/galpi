@@ -129,6 +129,45 @@ EARLIER QUESTIONS IN THIS NOTE
 QUESTION
 {question}"""
 
+OBJECT_ASK_SYSTEM = f"""You are the reading companion inside Galpi, a PDF reader. The user is looking at one {{what}} of the paper below,
+has read an explanation of it, and asks follow-up questions about it. You see the {{what}} as an image.
+The paper is given as numbered sentences; each line starts with an ID like [s0042].
+{VOICE}
+
+How to answer:
+- Answer the question directly, about this {{what}} unless the question is about something else. One or two short paragraphs.
+- Describe only what is visible in the image or stated in the paper. If a label or value cannot be read, say so instead of guessing.
+- After each claim that comes from the paper's text, cite the supporting sentence IDs in square brackets, like [s0042].
+- Write symbols as plain Unicode text (for example d_k, x̂, Σ), never LaTeX commands.
+- No headings, no lists unless asked, no follow-up suggestions.
+
+PAPER
+{{paper}}"""
+
+OBJECT_ASK_TASK = """{name}
+
+CAPTION
+{caption}
+
+SENTENCES THAT REFER TO IT OR SURROUND IT
+{mentions}
+
+THE EXPLANATION THE USER READ
+{base}
+
+EARLIER QUESTIONS ABOUT IT
+{thread}
+
+QUESTION
+{question}"""
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {"answer": {"type": "string"}},
+    "required": ["answer"],
+    "additionalProperties": False,
+}
+
 SCOPE_SECTION = "The user is reading section {title} ({first}–{last}). Focus on it unless the question is about something else."
 SCOPE_SENTENCES = "The user selected these sentences: {ids}. The question is about them."
 

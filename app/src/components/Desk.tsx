@@ -657,6 +657,25 @@ export function Desk(props: {
     }
   };
 
+  /** ask about a figure, table or equation in its pop-up: the thread is kept as a note on that object */
+  const askInObject = async (kind: ObjectKind, n: string, question: string) => {
+    const q = question.trim();
+    if (!q) return;
+    const have = notes.find((x) => x.kind === kind && x.n === n);
+    const id = have?.id ?? `o${kind[0]}${n}-${Date.now().toString(36)}`;
+    const before = have?.thread.filter((t) => t.a) ?? [];
+    const at = have ? have.thread.length : 0;
+    changeNotes((ns) =>
+      have ? ns.map((x) => (x.id === id ? { ...x, thread: [...x.thread, { q }] } : x)) : [...ns, { id, kind, n, ids: [], thread: [{ q }], at: Date.now() }],
+    );
+    try {
+      const r = await api.objectAsk(sha, kind, n, before, q);
+      changeNotes((ns) => ns.map((x) => (x.id === id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, a: r.text } : t)) } : x)));
+    } catch (e) {
+      changeNotes((ns) => ns.map((x) => (x.id === id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, error: (e as Error).message } : t)) } : x)));
+    }
+  };
+
   /** ask a question inside a note: the answer comes back into the note, not the side chat */
   const askInNote = async (n: Note, question: string) => {
     const q = question.trim();
@@ -998,7 +1017,8 @@ export function Desk(props: {
         !sents.some((o) => rectsOn(o.rects, p).some((r) => r[1] < c.x + size && r[3] > c.x && r[2] < c.y + size && r[4] > c.y));
       const spot = spots.find(free) ?? spots[2];
       const open = figPop?.kind === f.kind && figPop.n === f.n;
-      const label = `${OBJECT_NAME[f.kind](f.n)} 설명 보기`;
+      const asked = notes.find((x) => x.kind === f.kind && x.n === f.n)?.thread.filter((t) => t.a).length ?? 0;
+      const label = `${OBJECT_NAME[f.kind](f.n)} 설명 보기${asked ? `, 물은 것 ${asked}개` : ""}`;
       out.push(
         <button
           key={`${f.kind}${f.n}`}
@@ -1018,6 +1038,7 @@ export function Desk(props: {
           }}
         >
           <GMark size={22} />
+          {asked > 0 && <span className="fig-g-count">{asked}</span>}
         </button>,
       );
     }
@@ -1293,6 +1314,9 @@ export function Desk(props: {
         sha={sha}
         kind={f.kind}
         n={f.n}
+        thread={notes.find((x) => x.kind === f.kind && x.n === f.n)?.thread ?? []}
+        onAsk={(q) => askInObject(f.kind, f.n, q)}
+        onClearThread={() => changeNotes((ns) => ns.filter((x) => !(x.kind === f.kind && x.n === f.n)))}
         left={left}
         top={figPop.up ? undefined : by + 36}
         bottom={figPop.up ? ph * s - by + 6 : undefined}

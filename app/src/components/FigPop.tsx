@@ -1,8 +1,8 @@
 // What a figure, table or equation says, from Claude looking at it in the paper.
 import { useEffect, useState } from "react";
 import { api } from "../engine";
-import type { EquationExplain, FigureExplain, ObjectKind } from "../types";
-import { GMark, IconButton, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
+import type { EquationExplain, FigureExplain, Note, ObjectKind } from "../types";
+import { GMark, Icon, IconButton, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited } from "./Cited";
 import type { CiteMark } from "./Desk";
 
@@ -77,8 +77,22 @@ export function FigPop(props: {
   onHover: (c: CiteMark | null) => void;
   onJump: (id: string) => void;
   onClose: () => void;
+  /** questions already asked about this one, and how to ask another or clear them */
+  thread: Note["thread"];
+  onAsk: (question: string) => void;
+  onClearThread: () => void;
 }) {
   const { sha, kind, n } = props;
+  const [q, setQ] = useState("");
+  const [dropAsk, setDropAsk] = useState(false);
+  const waiting = props.thread.some((t) => !t.a && !t.error);
+  const ask = () => {
+    if (!q.trim() || waiting) return;
+    props.onAsk(q.trim());
+    setQ("");
+  };
+  const thing = { figure: "그림", table: "표", equation: "식" }[kind];
+  const thingObj = { figure: "그림을", table: "표를", equation: "식을" }[kind];
   const ref = useDismiss(true, props.onClose);
   const float = useFloating(kind, ref, { w: 320, h: 200 });
   const [textSize] = usePopText();
@@ -182,7 +196,8 @@ export function FigPop(props: {
         </h3>
         <span className="pop-tools">
           <PopTextButton />
-          <IconButton icon="dismiss" label="닫기" size="sm" onClick={props.onClose} />
+          {props.thread.length > 0 && <IconButton icon="delete" label="물은 것 지우기" size="sm" onClick={() => setDropAsk(true)} />}
+          <IconButton icon="subtract" label="접기" size="sm" onClick={props.onClose} />
         </span>
       </div>
       <div className="fig-body">
@@ -214,6 +229,57 @@ export function FigPop(props: {
             )}
           </>
         )}
+        {dropAsk && (
+          <div className="note-drop" role="alertdialog" aria-label="물은 것 지우기">
+            <span>이 {thing}에 대해 물은 것을 모두 지울까요? 설명은 남아요.</span>
+            <button
+              type="button"
+              className="act danger"
+              onClick={() => {
+                props.onClearThread();
+                setDropAsk(false);
+              }}
+            >
+              지우기
+            </button>
+            <button type="button" className="act" onClick={() => setDropAsk(false)}>
+              취소
+            </button>
+          </div>
+        )}
+        {props.thread.length > 0 && (
+          <ol className="note-thread fig-thread" aria-label={`이 ${thing}에 대해 물은 것`}>
+            {props.thread.map((t, i) => (
+              <li key={i}>
+                <p className="note-q">{t.q}</p>
+                {t.a ? (
+                  <p className="note-a">
+                    <Cited text={t.a} cite={cite} />
+                  </p>
+                ) : t.error ? (
+                  <p className="note-a err">{t.error}</p>
+                ) : (
+                  <p className="note-a wait">{thingObj} 다시 보며 답하는 중이에요</p>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
+      <div className="more fig-more">
+        <label htmlFor={`ask-${kind}-${n}`} className="sr-only">
+          이 {thing}에 대해 더 묻기
+        </label>
+        <input
+          id={`ask-${kind}-${n}`}
+          placeholder={props.thread.length ? "이어서 묻기" : `이 ${thing}에 대해 더 묻기`}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && ask()}
+        />
+        <button type="button" className="send" aria-label="보내기" disabled={!q.trim() || waiting} onClick={ask}>
+          <Icon name="arrow_up" size={14} />
+        </button>
       </div>
       {float.grip}
     </section>

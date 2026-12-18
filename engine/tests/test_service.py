@@ -655,3 +655,23 @@ def test_notes_keep_their_questions_and_answer_apart_from_the_chat(service):
         asyncio.run(service.note_ask(sha, ids, "", [], "   "))
     service.store.delete_paper(sha)
     assert service.notes(sha) == []
+
+
+def test_questions_about_a_table_or_equation_are_answered_and_kept(service, tmp_path):
+    pdf = tmp_path / "objects.pdf"
+    _objects_pdf(pdf)
+    sha = service.add_papers([str(pdf)])["added"][0]
+    for kind in ("table", "equation"):
+        out = asyncio.run(service.object_ask(sha, kind, "1", [], "이 값은 어떻게 읽어?"))
+        assert out["text"] and "1장" in out["text"]  # Claude was shown the picture again
+    with pytest.raises(KeyError):
+        asyncio.run(service.object_ask(sha, "table", "7", [], "?"))
+    with pytest.raises(ValueError):
+        asyncio.run(service.object_ask(sha, "poster", "1", [], "?"))
+    notes = [
+        {"id": "t1", "kind": "table", "n": "1", "ids": [], "thread": [{"q": "왜?", "a": "이래서"}], "at": 1},
+        {"id": "e1", "kind": "equation", "n": "1", "thread": [], "at": 2},  # nothing asked yet: not kept
+        {"id": "x", "kind": "figure", "thread": [{"q": "a", "a": "b"}]},  # no number: dropped
+    ]
+    assert service.save_notes(sha, notes)["saved"] == 1
+    assert service.notes(sha)[0]["n"] == "1" and service.notes(sha)[0]["kind"] == "table"

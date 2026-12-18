@@ -352,6 +352,13 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
             )
         )
 
+    async def object_ask(request):
+        body = await request.json()
+        m = request.match_info
+        return web.json_response(
+            await service.object_ask(m["sha"], m["kind"], m["n"], body.get("thread") or [], body.get("question") or "", body.get("model") or "sonnet")
+        )
+
     async def clear_chat(request):
         service.clear_chat(request.match_info["sha"])
         return web.json_response({"ok": True})
@@ -449,6 +456,7 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
     r.add_get("/papers/{sha}/notes", get_notes)
     r.add_put("/papers/{sha}/notes", put_notes)
     r.add_post("/papers/{sha}/notes/ask", note_ask)
+    r.add_post("/papers/{sha}/objects/{kind}/{n}/ask", object_ask)
     r.add_post("/papers/{sha}/explain", explain)
     r.add_post("/papers/{sha}/define", define)
     r.add_post("/papers/{sha}/translate", translate)

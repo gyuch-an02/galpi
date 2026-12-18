@@ -332,7 +332,10 @@ export type RemoteStatus = {
 /** a note on the page: Claude's explanation or translation of a few sentences, and the questions asked in it */
 export type Note = {
   id: string;
-  kind: "explain" | "translate";
+  /** explain and translate are on sentences; figure, table and equation hold the questions asked in that object's explanation */
+  kind: "explain" | "translate" | ObjectKind;
+  /** the figure, table or equation number, for those kinds */
+  n?: string;
   ids: string[];
   text?: string;
   items?: { id: string; ko: string }[] | null;

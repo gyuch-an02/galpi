@@ -396,6 +396,10 @@ class FakeBrain:
                 ],
                 "watch": "예시: 읽으면서 눈여겨볼 곳이 여기에 나와요.",
             }
+        if list((schema.get("properties") or {}).keys()) == ["answer"]:
+            await asyncio.sleep(0.6)
+            sid = re.findall(r"\[(s\d{4})\] ", prompt, re.M)[:1]
+            return {"answer": f"예시 모드의 답이에요. Claude에 연결하면 그림을 다시 보고 이 질문에 답해요. (그림 {len(images or [])}장을 받았어요.)" + "".join(f" [{i}]" for i in sid)}
         if '"symbols"' in json.dumps(schema):
             await asyncio.sleep(0.9)
             sid = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)[:1]

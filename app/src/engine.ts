@@ -1,6 +1,6 @@
 // Talks to the Galpi engine: on the PC, the Python program the app starts on 127.0.0.1;
 // on the phone, the same engine on the paired PC, reached over Tailscale with the phone's own token.
-import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureExplain, SectionExplain, RemoteStatus, PaperObjects, EquationExplain, Related, Note } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureExplain, SectionExplain, RemoteStatus, PaperObjects, EquationExplain, Related, Note, ObjectKind } from "./types";
 
 export interface EngineInfo {
   /** e.g. http://127.0.0.1:47813, or the PC's Tailscale address on the phone */
@@ -211,6 +211,8 @@ export const api = {
   saveNotes: (sha: string, notes: Note[]) => call<{ saved: number }>("PUT", `/papers/${sha}/notes`, { notes }),
   noteAsk: (sha: string, ids: string[], base: string, thread: { q: string; a?: string }[], question: string) =>
     call<{ text: string; cites: string[] }>("POST", `/papers/${sha}/notes/ask`, { ids, base, thread, question }),
+  objectAsk: (sha: string, kind: ObjectKind, n: string, thread: { q: string; a?: string }[], question: string) =>
+    call<{ text: string; cites: string[] }>("POST", `/papers/${sha}/objects/${kind}/${encodeURIComponent(n)}/ask`, { thread, question }),
   related: (sha: string, refresh = false) => call<Related>("GET", `/papers/${sha}/related${refresh ? "?refresh=1" : ""}`),
   addRelated: (sha: string, paperId: string) => call<{ sha: string; path: string; already: boolean }>("POST", `/papers/${sha}/related/add`, { paperId }),
   translations: (sha: string) => call<WholeTranslation>("GET", `/papers/${sha}/translate-all`),
