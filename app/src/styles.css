@@ -5463,3 +5463,610 @@ html.phone body {
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
+
+/* ---- finishing a paper: the five questions, the note, the bookmark -------------------- */
+.finish-side {
+  margin-top: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.finish-side .side-head {
+  padding: 0 10px;
+}
+.finish-go {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 10px 0;
+}
+.finish-go p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+  color: var(--ink);
+}
+.finish-go .primary,
+.finish-go .ghost {
+  align-self: flex-start;
+  height: 36px;
+  font-size: 14.5px;
+}
+.finish-have {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.finish-have:hover {
+  background: var(--fill2);
+}
+.finish-have-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.finish-have .name {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+.finish-have .memo {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* a small bookmark beside the name, in the bookmark's own material */
+.finish-chip-wrap {
+  flex: none;
+  display: flex;
+  filter: drop-shadow(0 0 0.6px rgba(var(--shadow-rgb), 0.55));
+}
+.finish-chip {
+  flex: none;
+  width: 16px;
+  height: 30px;
+  margin-top: 2px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 80%, 0 100%);
+  background: var(--bm-face);
+}
+
+.modal.finish {
+  width: min(760px, calc(100vw - 48px));
+  max-height: calc(100vh - 64px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+.modal.finish.at-loading,
+.modal.finish.at-reward,
+.modal.finish.at-memo,
+.modal.finish.at-view {
+  padding-bottom: 20px;
+  overflow-y: auto;
+}
+.finish-paper {
+  margin: -2px 0 12px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink2);
+}
+.finish-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 18px 0 6px;
+  font-size: 15px;
+}
+.finish-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--fill2);
+  font-size: 15px;
+  font-weight: 550;
+}
+.finish-dots {
+  display: flex;
+  gap: 5px;
+}
+.finish-dots span {
+  width: 10px;
+  height: 20px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%);
+  background: var(--composer-edge);
+  transition: background var(--dur-state) var(--ease-out);
+}
+.finish-dots span.on {
+  background: var(--accent);
+}
+.finish-dots span.miss {
+  background: var(--warn);
+}
+.finish-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 -20px;
+  padding: 6px 20px 18px;
+}
+.fq {
+  padding: 16px 0 4px;
+}
+.fq + .fq {
+  border-top: 1px solid var(--hair);
+}
+.fq-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.fq-n {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--fill);
+  color: var(--ink2);
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.fq-n.solved {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.fq-n.missed {
+  background: var(--warn);
+  color: #fff;
+}
+.fq-q {
+  margin: 0;
+  font-size: 16px;
+  line-height: 25px;
+  font-weight: 600;
+}
+.fq .quiz-options {
+  padding-left: 34px;
+}
+.quiz-opt.picked {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.quiz-opt.wrong:disabled {
+  opacity: 0.75;
+}
+.quiz-opt .struck {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+.quiz-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.fq-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 10px 0 6px 34px;
+  font-size: 14.5px;
+  line-height: 22px;
+}
+.fq-note p {
+  margin: 0;
+}
+.fq-note.miss strong {
+  color: var(--warn);
+}
+.fq-note.right strong {
+  color: var(--accent-ink);
+}
+.fq.done-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+}
+.fq.done-line p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 22px;
+  color: var(--ink2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.finish-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin: 0 -20px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--hair);
+  background: var(--card);
+}
+.finish-actions .primary {
+  align-self: auto;
+}
+.finish-actions.inline {
+  justify-content: flex-start;
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.finish-actions.inline.center {
+  justify-content: center;
+}
+.finish-hint {
+  margin-right: auto;
+  font-size: 14.5px;
+  color: var(--ink2);
+}
+.finish-memo {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 28px;
+  align-items: start;
+  padding: 10px 4px 0;
+}
+.finish-memo-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 30px;
+}
+.finish-memo-side label {
+  font-size: 15px;
+  font-weight: 600;
+}
+.finish-memo-side textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 96px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--fill2);
+  box-shadow: inset 0 0 0 1px var(--composer-edge);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  line-height: 23px;
+}
+.finish-memo-side textarea:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.finish-count {
+  align-self: flex-end;
+  margin-top: -4px;
+  font-size: 13px;
+  color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.finish-memo-side p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 23px;
+}
+.finish-got {
+  font-size: 15px !important;
+}
+.finish-reward {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0 4px;
+  text-align: center;
+}
+.finish-reward .bm {
+  margin-bottom: 14px;
+}
+.finish-reward p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 23px;
+}
+.finish-reward-line {
+  font-weight: 650;
+  font-size: 16px !important;
+}
+
+/* ---- the bookmark itself: a punched card with a cord, cut with a swallowtail ---------- */
+.bm {
+  --bm-w: 196px;
+  --bm-h: 372px;
+  position: relative;
+  flex: none;
+  width: var(--bm-w);
+  margin: 46px 0 0;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.12)) drop-shadow(0 10px 18px rgba(var(--shadow-rgb), 0.16));
+}
+.bm-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  min-height: var(--bm-h);
+  padding: 40px 20px 62px;
+  background: var(--bm-face);
+  color: var(--bm-ink);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 34px), 0 100%);
+  -webkit-mask: radial-gradient(circle at 50% 18px, transparent 5px, #000 5.6px);
+  mask: radial-gradient(circle at 50% 18px, transparent 5px, #000 5.6px);
+  overflow: hidden;
+}
+.bm-cord {
+  position: absolute;
+  z-index: 1;
+  left: calc(50% - 30px);
+  top: -46px;
+  width: 80px;
+  height: 64px;
+  overflow: visible;
+}
+.bm-cord .bm-string {
+  fill: none;
+  stroke: var(--bm-cord);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+}
+.bm-cord .bm-knot,
+.bm-cord .bm-tassel {
+  fill: var(--bm-cord);
+}
+.bm-cord .bm-fringe {
+  fill: none;
+  stroke: var(--bm-cord);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+.bm-grade {
+  margin: 0 0 18px;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-align: center;
+  opacity: 0.9;
+}
+.bm-memo {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 25px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.bm-memo.none {
+  opacity: 0.7;
+  font-weight: 450;
+}
+.bm-foot {
+  margin-top: auto;
+  padding-top: 18px;
+  border-top: 1px solid var(--bm-rule);
+}
+.bm-title {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 19px;
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bm-date {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+.bm-mini {
+  --bm-w: 148px;
+  --bm-h: 268px;
+}
+.bm-mini .bm-body {
+  min-height: 0;
+  height: var(--bm-h);
+  padding: 36px 14px 52px;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 26px), 0 100%);
+}
+.bm-mini .bm-grade {
+  margin-bottom: 10px;
+}
+.bm-mini .bm-memo {
+  font-size: 14.5px;
+  line-height: 22px;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bm-mini .bm-foot {
+  padding-top: 10px;
+}
+.bm-mini .bm-title {
+  -webkit-line-clamp: 2;
+}
+.bm-mini .bm-date {
+  display: none;
+}
+
+/* materials: each keeps its own colours in dark mode, as an object would */
+.bm-paper,
+.bm-chip-paper {
+  --bm-face: #f3ecdc;
+  --bm-ink: #2b2418;
+  --bm-cord: #a88f63;
+  --bm-rule: rgba(43, 36, 24, 0.18);
+}
+.bm-ribbon,
+.bm-chip-ribbon {
+  --bm-face: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.05) 0 2px, transparent 2px 5px), #23624c;
+  --bm-ink: #f1f6f2;
+  --bm-cord: #c9a96b;
+  --bm-rule: rgba(241, 246, 242, 0.28);
+}
+.bm-leather,
+.bm-chip-leather {
+  --bm-face: radial-gradient(120% 80% at 30% 20%, rgba(255, 230, 200, 0.1), transparent 60%), #6e4128;
+  --bm-ink: #f5e6d1;
+  --bm-cord: #e8d3b0;
+  --bm-rule: rgba(245, 230, 209, 0.3);
+}
+.bm-gold,
+.bm-chip-gold {
+  --bm-face: linear-gradient(150deg, #b8842a 0%, #f1d07a 28%, #c9952f 52%, #f6e1a0 74%, #b07a22 100%);
+  --bm-ink: #3a2708;
+  --bm-cord: #8e2b2b;
+  --bm-rule: rgba(58, 39, 8, 0.25);
+}
+/* leather is stitched around its edge */
+.bm-leather .bm-body::after {
+  content: "";
+  position: absolute;
+  inset: 7px 7px 0;
+  border: 1.5px dashed rgba(245, 230, 209, 0.45);
+  border-bottom: 0;
+  pointer-events: none;
+}
+/* gold catches the light once when it is given */
+.bm-gold .bm-body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.55) 50%, transparent 65%);
+  background-size: 300% 100%;
+  background-position: 120% 0;
+  pointer-events: none;
+}
+.bm.reveal {
+  animation: bm-drop 760ms var(--ease-out) both;
+}
+.bm-gold.reveal .bm-body::before {
+  animation: bm-shine 1100ms 650ms var(--ease-in-out) both;
+}
+@keyframes bm-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-56px) rotate(-4deg);
+  }
+  55% {
+    opacity: 1;
+    transform: translateY(6px) rotate(0.8deg);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes bm-shine {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -20% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bm.reveal,
+  .bm-gold.reveal .bm-body::before {
+    animation: none;
+  }
+}
+
+/* the library's bookmark box */
+.bm-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px 22px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.bm-grid li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.bm-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  transition: transform var(--dur-state) var(--ease-out);
+}
+.bm-open:hover:not(:disabled) {
+  transform: translateY(-4px);
+}
+.bm-open:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.bm-open .bm {
+  margin-top: 46px;
+}
+.bm-under {
+  margin: 0;
+  max-width: 148px;
+  font-size: 13.5px;
+  line-height: 19px;
+  color: var(--ink2);
+  text-align: center;
+}
+.bm-empty {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  margin-top: 12px;
+}
+.bm-empty .bm {
+  opacity: 0.55;
+}
+.bm-empty p {
+  margin: 0;
+  max-width: 420px;
+  font-size: 15px;
+  line-height: 24px;
+}
+@media (max-width: 640px) {
+  .finish-memo {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .finish-memo-side {
+    padding-top: 0;
+    width: 100%;
+  }
+  .bm-empty {
+    flex-direction: column;
+  }
+}

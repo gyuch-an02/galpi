@@ -424,6 +424,10 @@ export default function PhoneApp() {
           onEndSession={() => setSession(null)}
           onReadEvents={onReadEvents}
           onBack={closePaper}
+          onShowBookmarks={() => {
+            setView("bookmarks");
+            closePaper();
+          }}
         />
         {cheer && <Celebrate text={cheer} onDone={() => setCheer(null)} />}
       </div>

@@ -1,11 +1,12 @@
 // The library: every paper added to Galpi, sorted into Galpi's own folders, to find, open and tidy.
 // Folders live only in Galpi: moving a paper between folders never moves its PDF on disk.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Folder, LibraryPaper } from "../types";
+import type { Bookmark, Folder, LibraryPaper } from "../types";
 import { GMark, Icon, IconButton, Menu } from "../ui";
-import { isPhone } from "../engine";
+import { api, isPhone } from "../engine";
+import { BookmarkBox } from "./Finish";
 
-export type LibView = "all" | "none" | number;
+export type LibView = "all" | "none" | "bookmarks" | number;
 export type LibMessage = { text: string; error?: boolean } | null;
 type Sort = "opened" | "added" | "title";
 
@@ -282,6 +283,15 @@ export function Library(props: {
   const folderId = typeof view === "number" ? view : null;
   const current = folderId !== null ? tree.byId.get(folderId) ?? null : null;
 
+  // the bookmark box: bookmarks earned by finishing papers
+  const [bookmarks, setBookmarks] = useState<Bookmark[] | null>(null);
+  useEffect(() => {
+    api
+      .bookmarks()
+      .then((r) => setBookmarks(r.items))
+      .catch(() => setBookmarks((b) => b ?? []));
+  }, [view, papers]);
+
   useEffect(() => {
     setSelected(new Set());
     setBulkMove(false);
@@ -501,6 +511,13 @@ export function Library(props: {
                 <span className="count">{unfiled || ""}</span>
               </button>
             </div>
+            <div className={`lib-folder top ${view === "bookmarks" ? "active" : ""}`} data-tour="bookmarks">
+              <button type="button" className="name" aria-current={view === "bookmarks" ? "page" : undefined} onClick={() => props.onView("bookmarks")}>
+                <Icon name="bookmark" size={18} />
+                <span className="label">책갈피함</span>
+                <span className="count">{bookmarks?.length || ""}</span>
+              </button>
+            </div>
             <div className="lib-nav-head" data-tour="folders">
               <h2 className="side-head">폴더</h2>
               <IconButton icon="folder_add" label="새 폴더" size="sm" onClick={() => setCreating(null)} />
@@ -524,6 +541,7 @@ export function Library(props: {
                 [
                   ["all", "모든 논문", all.length],
                   ["none", "폴더 밖", unfiled],
+                  ["bookmarks", "책갈피함", bookmarks?.length ?? 0],
                   ...props.folders.filter((f) => f.parent === null).map((f) => [f.id, f.name, null] as const),
                 ] as const
               ).map(([v, label, n]) => (
@@ -535,6 +553,16 @@ export function Library(props: {
             </nav>
           )}
           {props.top}
+          {view === "bookmarks" ? (
+            <BookmarkBox
+              items={bookmarks}
+              onOpen={(b) => {
+                const p = all.find((x) => x.sha === b.sha);
+                if (p) props.onOpen(p);
+              }}
+            />
+          ) : (
+          <>
           <header className="lib-head">
             <div className="lib-title">
               {crumbs.length > 0 && (
@@ -889,6 +917,8 @@ export function Library(props: {
               );
             })}
           </ul>
+          </>
+          )}
         </div>
       </main>
       {drag.ghostEl}

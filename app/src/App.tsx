@@ -94,7 +94,7 @@ export default function App() {
   };
   const [libView, setLibViewState] = useState<LibView>(() => {
     const v = localStorage.getItem("galpi:libview");
-    return v === "none" ? "none" : v && /^\d+$/.test(v) ? Number(v) : "all";
+    return v === "none" || v === "bookmarks" ? v : v && /^\d+$/.test(v) ? Number(v) : "all";
   });
   const [libMessage, setLibMessageRaw] = useState<LibMessage>(null);
   const setLibMessage = useCallback((text: string | null, error = false) => setLibMessageRaw(text ? { text, error } : null), []);
@@ -569,6 +569,10 @@ export default function App() {
             })
           }
           onReadEvents={onReadEvents}
+          onShowBookmarks={() => {
+            setLibView("bookmarks");
+            goHome("library");
+          }}
         />
       ) : home === "feed" ? (
         <div className="body">

@@ -270,6 +270,39 @@ QUIZ_SCHEMA = {
 }
 
 
+FINISH_QUIZ_TASK = """The reader has finished the paper below. Write five multiple-choice questions that check whether they understood the paper as a whole.
+Cover, one question each and in this order: the problem the paper addresses and why it matters; the approach or method; the main result; how that result was shown (the experiment, data or comparison behind it); and a limitation or what the result means for the field.
+Ask about ideas a careful reader would carry away, not a number to memorise, a dataset size, an author, or wording.
+Write in plain Korean: the question, four options of similar length and style with exactly one correct, and an explanation of one or two sentences saying why the right answer is right. Wrong options should be plausible to someone who only skimmed, and must be clearly wrong by what the paper says.
+Keep technical terms, gene and model names as they are. For each question give the IDs of up to three sentences of the paper that support the answer.
+Vary which position (0 to 3) holds the right answer across the questions.
+
+PAPER
+{paper}"""
+
+FINISH_QUIZ_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "questions": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "question": {"type": "string"},
+                    "options": {"type": "array", "items": {"type": "string"}, "minItems": 4, "maxItems": 4},
+                    "answer": {"type": "integer"},
+                    "explanation": {"type": "string"},
+                    "evidence": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["question", "options", "answer", "explanation", "evidence"],
+            },
+        }
+    },
+    "required": ["questions"],
+}
+
 FIGURE_SYSTEM = f"""You explain one figure of a scientific paper to a Korean graduate student who is reading that paper.
 You see the figure as an image, together with its caption and the sentences of the paper that refer to it.
 Describe only what is visible in the image or stated in the caption and sentences. If a panel, label or value cannot be read, say so instead of guessing.

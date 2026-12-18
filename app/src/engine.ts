@@ -1,6 +1,6 @@
 // Talks to the Galpi engine: on the PC, the Python program the app starts on 127.0.0.1;
 // on the phone, the same engine on the paired PC, reached over Tailscale with the phone's own token.
-import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureExplain, SectionExplain, RemoteStatus, PaperObjects, EquationExplain, Related, Note, ObjectKind } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureExplain, SectionExplain, RemoteStatus, PaperObjects, EquationExplain, Related, Note, ObjectKind, Bookmark, FinishQuiz, FinishState } from "./types";
 
 export interface EngineInfo {
   /** e.g. http://127.0.0.1:47813, or the PC's Tailscale address on the phone */
@@ -192,6 +192,11 @@ export const api = {
   reviews: () => call<{ items: ReviewItem[] }>("GET", "/reviews"),
   reviewAnswer: (sha: string, qi: number, grade: "good" | "hard" | "again") => call<{ due: string; done: boolean }>("POST", "/reviews/answer", { sha, qi, grade }),
   quiz: (sha: string, sec: string) => call<Quiz>("POST", `/papers/${sha}/quiz`, { sec }),
+  finishState: (sha: string) => call<FinishState>("GET", `/papers/${sha}/finish`),
+  finishQuiz: (sha: string) => call<FinishQuiz>("POST", `/papers/${sha}/finish/quiz`, {}),
+  finishAnswer: (sha: string, picks: Record<number, number>) => call<FinishQuiz>("POST", `/papers/${sha}/finish/answer`, { picks }),
+  finishBookmark: (sha: string, memo: string) => call<Bookmark>("POST", `/papers/${sha}/finish/bookmark`, { memo }),
+  bookmarks: () => call<{ items: Bookmark[] }>("GET", "/bookmarks"),
   quizAnswer: (sha: string, sec: string, correct: boolean) => call<{ goalJustMet: boolean }>("POST", `/papers/${sha}/quiz/answer`, { sec, correct }),
   skim: (sha: string, done: boolean) => call<{ goalJustMet: boolean }>("POST", `/papers/${sha}/skim`, { done }),
   clearChat: (sha: string) => call("DELETE", `/papers/${sha}/chat`),

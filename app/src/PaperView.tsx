@@ -3,12 +3,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, chat, isPhone } from "./engine";
 import { queueReading, savePaper } from "./lib/offline";
 import { buildIndex } from "./paper";
-import type { Analysis, Facet, Message, OpenedPaper, ReadEvents, Scope, Session } from "./types";
+import type { Analysis, Facet, FinishState, Message, OpenedPaper, ReadEvents, Scope, Session } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { Desk, type CiteMark } from "./components/Desk";
 import { Assistant, type AskScope } from "./components/Assistant";
 import { Resizer, useDismiss } from "./ui";
 import { QuizDialog, SessionBar } from "./components/Session";
+import { FinishDialog, FinishSide } from "./components/Finish";
 
 const ALL_ON: Record<Facet, boolean> = { result: true, method: true, novelty: true, limitation: true };
 
@@ -39,6 +40,8 @@ export function PaperView(props: {
   onReadEvents: (ev: ReadEvents) => void;
   /** on the phone: the way back to the library (the paper fills the screen) */
   onBack?: () => void;
+  /** after a bookmark: show the library's bookmark box */
+  onShowBookmarks?: () => void;
 }) {
   const { opened, loggedIn } = props;
   const phone = isPhone();
@@ -135,6 +138,13 @@ export function PaperView(props: {
   readingRef.current = readingSid;
   const [doneSecs, setDoneSecs] = useState<Set<string>>(new Set());
   const [quizOpen, setQuizOpen] = useState(false);
+  // finishing the paper: the five questions and the bookmark
+  const [finish, setFinish] = useState<FinishState | null>(null);
+  const [finishOpen, setFinishOpen] = useState(false);
+  const loadFinish = useCallback(() => {
+    api.finishState(sha).then(setFinish).catch(() => {});
+  }, [sha]);
+  useEffect(loadFinish, [loadFinish]);
   const [quizzed, setQuizzed] = useState(false);
   const { onReadEvents } = props;
   const handleEvents = useCallback(
@@ -298,6 +308,16 @@ export function PaperView(props: {
             jumpTo(id, read);
             if (narrow) setDrawer(false);
           }}
+          finish={(nearEnd) => (
+            <FinishSide
+              state={finish}
+              nearEnd={nearEnd}
+              onOpen={() => {
+                if (narrow) setDrawer(false);
+                setFinishOpen(true);
+              }}
+            />
+          )}
           footer={props.footer}
         />
         </SideWrap>
@@ -391,6 +411,26 @@ export function PaperView(props: {
         draftRef={draftRef}
       />
       </AsstWrap>
+      {finishOpen && (
+        <FinishDialog
+          sha={sha}
+          title={idx.map.title || "제목 없는 논문"}
+          onClose={() => {
+            setFinishOpen(false);
+            loadFinish();
+          }}
+          onEvidence={(sid) => {
+            setFinishOpen(false);
+            loadFinish();
+            jumpTo(sid, false);
+          }}
+          onShowBookmarks={() => {
+            setFinishOpen(false);
+            loadFinish();
+            props.onShowBookmarks?.();
+          }}
+        />
+      )}
       {quizOpen && session && (
         <QuizDialog
           sha={sha}

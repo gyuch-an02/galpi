@@ -14,6 +14,7 @@ from typing import AsyncIterator
 
 from . import prompts
 from .brain import DEFAULT_MODEL, BrainError
+from .finish import Finish
 from .pdfmap import PaperMap, Section, Sentence, build_map, numbered_text, sha256_file
 from .refs import find_citations
 from .scholar import ScholarError
@@ -60,6 +61,7 @@ class Service:
         from .progress import Progress
 
         self.progress = Progress(self)
+        self.finish = Finish(self)
         self._tr_jobs: dict[str, dict] = {}
         self._sec_jobs: dict[str, asyncio.Future] = {}
         self.figures_dir = store.path.parent / "figures"

@@ -313,6 +313,23 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
         body = await request.json()
         return web.json_response(service.progress.on_quiz(request.match_info["sha"], body["sec"], bool(body.get("correct"))))
 
+    async def finish_state(request):
+        return web.json_response(service.finish.state(request.match_info["sha"]))
+
+    async def finish_quiz(request):
+        return web.json_response(await service.finish.quiz(request.match_info["sha"]))
+
+    async def finish_answer(request):
+        body = await request.json()
+        return web.json_response(service.finish.answer(request.match_info["sha"], body.get("picks") or {}))
+
+    async def finish_bookmark(request):
+        body = await request.json()
+        return web.json_response(service.finish.award(request.match_info["sha"], body.get("memo", "")))
+
+    async def bookmarks(_):
+        return web.json_response({"items": service.finish.bookmarks()})
+
     async def skim(request):
         body = await request.json()
         return web.json_response(service.progress.set_skimmed(request.match_info["sha"], bool(body.get("done", True))))
@@ -435,6 +452,11 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
     r.add_post("/reviews/answer", review_answer)
     r.add_post("/papers/{sha}/quiz", quiz)
     r.add_post("/papers/{sha}/quiz/answer", quiz_answer)
+    r.add_get("/papers/{sha}/finish", finish_state)
+    r.add_post("/papers/{sha}/finish/quiz", finish_quiz)
+    r.add_post("/papers/{sha}/finish/answer", finish_answer)
+    r.add_post("/papers/{sha}/finish/bookmark", finish_bookmark)
+    r.add_get("/bookmarks", bookmarks)
     r.add_post("/papers/{sha}/skim", skim)
     r.add_get("/feed", feed)
     r.add_post("/feed/build", feed_build)

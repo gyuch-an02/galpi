@@ -344,3 +344,53 @@ export type Note = {
   at: number;
   error?: string;
 };
+
+/** Finishing a paper: a bookmark's grade says how hard the paper was worked on. */
+export type BookmarkGrade = "paper" | "ribbon" | "leather" | "gold";
+
+export interface Bookmark {
+  sha: string;
+  title: string;
+  memo: string;
+  grade: BookmarkGrade;
+  minutes: number;
+  asked: number;
+  /** how many times the questions were marked before all five were right */
+  rounds: number;
+  streak: number;
+  at: number;
+  inLibrary?: boolean;
+}
+
+export interface FinishQuestion {
+  question: string;
+  options: string[];
+  solved: boolean;
+  /** options picked wrongly so far */
+  tried: number[];
+  /** given once solved */
+  answer?: number;
+  explanation?: string;
+  /** given once solved or tried: where the paper answers it */
+  evidence?: string[];
+}
+
+export interface FinishQuiz {
+  questions: FinishQuestion[];
+  rounds: number;
+  passed: boolean;
+}
+
+export interface Effort {
+  minutes: number;
+  estimate: number;
+  asked: number;
+  grade: BookmarkGrade;
+  next?: { grade: BookmarkGrade; minutes: number; asked: number; either: boolean };
+}
+
+export interface FinishState {
+  bookmark: Bookmark | null;
+  quiz: FinishQuiz | null;
+  effort: Effort;
+}

@@ -450,6 +450,21 @@ class FakeBrain:
             }
         ids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
         heads = re.findall(r"^\- (s\d{4}) ", prompt, re.M)
+        if list((schema.get("properties") or {}).keys()) == ["questions"]:
+            sids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
+            topics = ["이 논문이 풀려는 문제", "이 논문의 방법", "이 논문의 주요 결과", "결과를 보인 실험", "이 논문의 한계"]
+            return {
+                "questions": [
+                    {
+                        "question": f"(예시) {t}로 가장 알맞은 것은?",
+                        "options": [f"(예시) {'맞는' if j == i % 4 else '틀린'} 보기 {j + 1}" for j in range(4)],
+                        "answer": i % 4,
+                        "explanation": "예시 모드의 해설이에요. Claude에 연결하면 왜 이 답이 맞는지 한두 문장으로 나와요.",
+                        "evidence": sids[i * 7 : i * 7 + 1],
+                    }
+                    for i, t in enumerate(topics)
+                ]
+            }
         if '"options"' in json.dumps(schema):
             sids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
             return {

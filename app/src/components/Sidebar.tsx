@@ -24,6 +24,8 @@ export function Sidebar(props: {
   facetsOn: Record<Facet, boolean>;
   onToggleFacet: (f: Facet) => void;
   onJumpSentence: (id: string, read: boolean) => void;
+  /** finishing the paper: the five questions and the bookmark */
+  finish?: (nearEnd: boolean) => React.ReactNode;
   footer: React.ReactNode;
 }) {
   const { idx, analysis, analysisState, readingSid, currentSection, facetsOn, onToggleFacet, onJumpSentence } = props;
@@ -56,6 +58,13 @@ export function Sidebar(props: {
   });
 
   const highlights = analysis?.highlights ?? [];
+  // near the end: reading one of the last two sections, or the discussion or conclusion
+  const nearEnd = useMemo(() => {
+    const secs = idx.sections;
+    const cur = currentSection ? secs.findIndex((s) => s.id === currentSection) : -1;
+    if (cur < 0) return false;
+    return cur >= secs.length - 2 || /discussion|conclusion|결론|고찰/i.test(secs[cur].title);
+  }, [idx, currentSection]);
 
   return (
     <aside className="sidebar" aria-label="논문 탐색">
@@ -164,6 +173,8 @@ export function Sidebar(props: {
             ))}
           </section>
         )}
+
+        {props.finish?.(nearEnd)}
 
         <RelatedPapers sha={props.sha} onOpenPaper={props.onOpenPaper} />
       </div>

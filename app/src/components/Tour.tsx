@@ -37,6 +37,11 @@ export const TOURS: Record<TourName, Step[]> = {
       body: "읽은 비율과 수준(훑어봄, 핵심 파악, 정독)이 보여요. 오른쪽 ⋯ 메뉴에서 폴더를 옮기거나 '훑은 걸로 끝내기'를 할 수 있어요.",
     },
     {
+      at: '[data-tour="bookmarks"]',
+      title: "책갈피함",
+      body: "다 읽은 논문을 마무리하고 받은 책갈피가 여기 모여요. 오래 읽고 많이 물어본 논문일수록 더 좋은 책갈피예요.",
+    },
+    {
       at: '[data-tour="feed-tab"]',
       title: "피드",
       body: "라이브러리와 관심 키워드를 보고 매일 새 논문 10편을 골라 드려요.",
@@ -81,6 +86,11 @@ export const TOURS: Record<TourName, Step[]> = {
       at: ".sidebar .toc, .side-drawer .toc",
       title: "목차와 갈피끈",
       body: "절을 누르면 그 자리로 가요. 다 읽은 절에는 체크가 붙고, 페이지 오른쪽 여백의 갈피끈이 읽던 줄을 따라와요. 문장을 클릭해도 그곳을 읽는 중으로 표시해요.",
+    },
+    {
+      at: ".finish-side",
+      title: "마무리와 책갈피",
+      body: "다 읽으면 여기서 마무리 문제 다섯 개를 풀어요. 모두 맞히고 메모를 남기면 그 메모가 적힌 책갈피를 받아요.",
     },
     {
       at: '[data-tour="hl"]',
