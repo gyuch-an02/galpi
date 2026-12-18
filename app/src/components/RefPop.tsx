@@ -6,6 +6,7 @@ import { openExternal, scholarSearch } from "../lib/open";
 import type { CitationMarker, RefEntry, ResolvedRef } from "../types";
 import { GMark, Icon, IconButton, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited, type CiteHandlers } from "./Cited";
+import { S2Credit } from "./S2Credit";
 
 type AddState = { n: number; state: "adding" | "added" | "browser" | "error"; text?: string; sha?: string; path?: string };
 
@@ -191,6 +192,7 @@ export function RefPop(props: {
           );
         })}
       </ol>
+      {shown.some((r) => r.paper) && <S2Credit className="ref-credit" />}
       {failed && (
         <div className="ref-fail">
           <p>{failed}</p>

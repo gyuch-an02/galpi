@@ -5,6 +5,7 @@ import { api } from "../engine";
 import { openExternal } from "../lib/open";
 import type { Related, RelatedKind, RelatedPaper } from "../types";
 import { Icon, IconButton } from "../ui";
+import { S2Credit } from "./S2Credit";
 
 const TABS: { kind: RelatedKind; label: string; lead: string }[] = [
   { kind: "similar", label: "비슷한", lead: "주제가 가까운 최근 논문이에요." },
@@ -157,6 +158,7 @@ export function RelatedPapers(props: { sha: string; onOpenPaper: (p: { sha: stri
               {more ? "접기" : `${Math.min(papers.length, MOST) - FIRST}편 더 보기`}
             </button>
           )}
+          <S2Credit />
         </>
       )}
     </section>

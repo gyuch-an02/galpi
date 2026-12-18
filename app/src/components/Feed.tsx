@@ -7,6 +7,7 @@ import { openExternal } from "../lib/open";
 import type { FeedItem, FeedView, FigureInfo } from "../types";
 import { GMark, Icon } from "../ui";
 import { FigureStrip, FigureViewer } from "./Figures";
+import { S2Credit } from "./S2Credit";
 import { EASE_OUT, reducedMotion } from "../lib/motion";
 
 type Pane = "today" | "later";
@@ -543,6 +544,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
               </section>
             );
           })}
+          {groups.length > 0 && <S2Credit className="feed-credit" />}
         </div>
       </main>
       {viewer && figSrc && (
