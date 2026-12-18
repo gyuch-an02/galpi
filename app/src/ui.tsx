@@ -328,11 +328,13 @@ export function useFloating(kind: string, el: React.RefObject<HTMLElement | null
 
 // ---- text size of the pop-ups on the paper: one setting for all of them ----------------------
 const POP_TEXT_KEY = "galpi:pop-text";
+const POP_TEXT_MIN = 0.5;
+const POP_TEXT_MAX = 1.6;
 const popTextListeners = new Set<() => void>();
 function readPopText(): number {
   try {
     const v = parseFloat(localStorage.getItem(POP_TEXT_KEY) || "");
-    return v >= 0.8 && v <= 1.6 ? v : 1;
+    return v >= POP_TEXT_MIN && v <= POP_TEXT_MAX ? v : 1;
   } catch {
     return 1;
   }
@@ -346,7 +348,7 @@ export function usePopText(): [number, (v: number) => void] {
     readPopText,
   );
   const set = (n: number) => {
-    const next = Math.round(Math.min(1.6, Math.max(0.8, n)) * 10) / 10;
+    const next = Math.round(Math.min(POP_TEXT_MAX, Math.max(POP_TEXT_MIN, n)) * 10) / 10;
     try {
       localStorage.setItem(POP_TEXT_KEY, String(next));
     } catch {
@@ -367,13 +369,13 @@ export function PopTextButton() {
       <IconButton icon="text_t" label="글씨 크기" size="sm" aria-expanded={open} onClick={() => setOpen((o) => !o)} />
       {open && (
         <div ref={ref} className="pop-text-menu" role="group" aria-label="팝업 글씨 크기">
-          <button type="button" aria-label="글씨 작게" disabled={v <= 0.8} onClick={() => set(v - 0.1)}>
+          <button type="button" aria-label="글씨 작게" disabled={v <= POP_TEXT_MIN} onClick={() => set(v - 0.1)}>
             <span style={{ fontSize: 13 }}>가</span>
           </button>
           <span className="val" aria-live="polite">
             {Math.round(v * 100)}%
           </span>
-          <button type="button" aria-label="글씨 크게" disabled={v >= 1.6} onClick={() => set(v + 0.1)}>
+          <button type="button" aria-label="글씨 크게" disabled={v >= POP_TEXT_MAX} onClick={() => set(v + 0.1)}>
             <span style={{ fontSize: 18 }}>가</span>
           </button>
         </div>
