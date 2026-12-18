@@ -1,12 +1,44 @@
 # 갈피 (Galpi)
 
-논문 PDF를 그대로 펴 놓고 읽는 Windows 데스크톱 앱이에요. 중요한 문장은 결과, 방법, 새로운 점, 한계별로 색이 칠해지고, 읽다가 막히는 문장이나 그림, 표, 식은 바로 Claude에게 물어볼 수 있어요. 매일 새 논문을 골라 주는 피드, 읽기 습관 기록, 안드로이드 폰 앱도 함께 있어요.
+**논문에 파묻히지 말고, 갈피를 잡으세요.**
+
+갈피는 논문 PDF를 그대로 펴 놓고 Claude와 함께 읽는 Windows 데스크톱 앱이에요.
+
+- 중요한 문장에 결과, 방법, 새로운 점, 한계별로 색이 칠해져서 어디부터 읽을지 바로 보여요.
+- 막히는 문장을 누르면 그 자리에서 설명과 번역이 뜨고, 이어서 물어볼 수 있어요. 물은 것은 접어 두었다가 언제든 다시 펼쳐 봐요.
+- 그림, 표, 식 옆의 G를 누르면 그것이 무엇을 보여 주는지 설명해 주고, 그것에 대해서도 더 물을 수 있어요.
+- 본문의 인용 번호를 누르면 그 논문이 무엇인지 뜨고, 라이브러리에 바로 넣을 수 있어요.
+- 읽은 논문을 바탕으로 매일 새 논문을 골라 주는 피드와, 비슷한 논문·바탕이 된 논문·후속 논문을 이어 주는 관련 논문 목록이 있어요.
+- 하루 한 절씩 읽는 습관을 연속 기록으로 챙겨 주고, 안드로이드 폰에서도 이어 읽을 수 있어요.
+
+## 필요한 것
+
+- Windows 10 또는 11 (64비트) PC
+- Claude Code를 쓸 수 있는 Claude 계정: Pro, Max, Ultra 요금제나 Team, Enterprise 좌석, 또는 Claude Console 계정이에요. Claude 무료 요금제에는 Claude Code가 없어서 갈피를 쓸 수 없어요.
+- 폰에서도 읽으려면 안드로이드 폰과 [Tailscale](https://tailscale.com) (무료)
 
 ## 설치
 
-1. [Releases](https://github.com/gyuch-an02/galpi/releases/latest)에서 `Galpi_…_x64-setup.exe`를 받아 설치해요. 새 버전이 나오면 갈피가 스스로 업데이트해요.
-2. 갈피는 이 PC에 설치된 [Claude Code](https://docs.claude.com/en/docs/claude-code/overview)의 로그인으로 내 Claude 구독을 써요. 처음 켜면 설치와 로그인을 안내해요. 로그인은 Anthropic의 로그인 페이지에서 하고, 갈피는 비밀번호나 토큰을 받지도 저장하지도 않아요.
-3. 폰에서도 읽으려면 같은 Releases의 `Galpi.apk`를 안드로이드 폰에 설치해요. 폰은 [Tailscale](https://tailscale.com)로 집 PC의 갈피에 연결해서 라이브러리와 Claude를 써요. 연결 방법은 PC 갈피의 설정에서 "폰 연결하기"를 누르면 나와요.
+1. [Releases](https://github.com/gyuch-an02/galpi/releases/latest)에서 `Galpi_…_x64-setup.exe`를 받아 실행해요. 갈피 설치 파일에는 코드 서명 인증서가 없어서 "Windows의 PC 보호" 창이 뜰 수 있어요. 이 저장소의 Releases에서 받은 파일이 맞다면 "추가 정보"를 누르고 "실행"을 누르면 설치돼요. 설치한 뒤에는 새 버전이 나올 때마다 갈피가 스스로 업데이트해요.
+2. 갈피는 이 PC에 설치된 [Claude Code](https://code.claude.com/docs/en/setup)를 통해 Claude를 써요. Claude Code가 없으면 갈피 첫 화면이 설치 명령을 보여 줘요. Windows PowerShell을 열고 아래 명령을 붙여 넣어 실행하면 돼요.
+
+   ```powershell
+   irm https://claude.ai/install.ps1 | iex
+   ```
+
+3. 갈피 첫 화면에서 "Claude로 로그인"을 누르면 브라우저에 Anthropic의 로그인 페이지가 열려요. 갈피는 비밀번호나 토큰을 받지도, 저장하지도 않아요.
+4. PDF 파일이나 폴더를 갈피 창에 끌어 놓으면 라이브러리에 들어가요. 처음 켤 때 나오는 안내를 따라가면 주요 기능을 한 번씩 써 볼 수 있고, 나중에는 <kbd>F1</kbd>로 도움말을 열어요.
+
+### 폰에서 읽기
+
+같은 Releases의 `Galpi.apk`를 안드로이드 폰에 설치해요. 폰은 [Tailscale](https://tailscale.com)로 집 PC의 갈피에 연결해서 라이브러리와 Claude를 써요. PC와 폰에 Tailscale을 설치하고 같은 계정으로 로그인한 뒤, PC 갈피의 설정에서 "폰 연결하기"를 누르고 폰 갈피로 QR 코드를 찍으면 연결돼요.
+
+## 알아 둘 점
+
+- 질문, 설명, 요약, 하이라이트는 각자 로그인한 Claude 계정의 사용량으로 처리돼요. 논문을 처음 열 때 하이라이트와 요약을 자동으로 만들어서 그때도 사용량이 쓰여요.
+- 라이브러리, 메모, 읽은 기록은 내 PC와, 연결했다면 내 폰에만 저장돼요. 논문 내용은 질문과 요약을 위해 Claude로 보내고, 논문 제목과 식별자는 아래의 논문 정보를 찾기 위해 Semantic Scholar로 보내요.
+- 갈피는 개인이 만든 비공식 앱이에요. Anthropic이나 Semantic Scholar가 만들거나 보증하는 앱이 아니에요.
+- 문제가 생기면 [Issues](https://github.com/gyuch-an02/galpi/issues)에 남겨 주세요.
 
 ## 논문 정보 출처
 
