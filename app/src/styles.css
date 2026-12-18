@@ -4133,15 +4133,16 @@ input::placeholder {
   color: var(--ink2);
   border-top: 1px solid var(--hair);
 }
-.help-keys kbd {
-  display: inline-block;
-  padding: 1px 7px;
-  border-radius: 6px;
-  background: var(--fill);
-  box-shadow: inset 0 -1px 0 var(--composer-edge);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 550;
+.help-keys .key-set {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.help-keys .key-set > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 /* whole-paper translation */
@@ -5213,4 +5214,99 @@ html.phone body {
   margin: 0;
   padding: 8px 16px 12px;
   font-size: calc(13.5px * var(--pop-text, 1));
+}
+
+/* key caps */
+.keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--hair), 0 1px 0 1px var(--hair);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+.combo {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.combo-part {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.combo-plus {
+  color: var(--ink3);
+  font-size: 12px;
+}
+.combo-word {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.key-hints {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.key-hints li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  line-height: 22px;
+}
+.key-hints .key-set {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  min-width: 56px;
+}
+.key-hints .key-set > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.key-or {
+  font-size: 12.5px;
+  color: var(--ink2);
+}
+.key-or:empty {
+  display: none;
+}
+.key-hints .key-label {
+  color: var(--ink2);
+}
+.key-hints.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+}
+.key-hints.row .key-set {
+  min-width: 0;
+}
+.key-hints.row li {
+  gap: 7px;
+}
+
+.feed-keys {
+  margin-top: 10px;
+}
+.tour-keys {
+  margin-top: 10px;
+}
+.tour-offer .keycap {
+  margin-left: 2px;
 }

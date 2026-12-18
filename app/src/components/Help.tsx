@@ -1,40 +1,44 @@
 // Help: how each part of Galpi works, every shortcut, and the tours to replay.
-import { Icon, IconButton, useDismiss, useFocusTrap } from "../ui";
+import { Combo, Icon, IconButton, useDismiss, useFocusTrap } from "../ui";
 import type { TourName } from "./Tour";
 
-const KEYS: { where: string; rows: [string, string][] }[] = [
+// each row: the keys that do it (any one of them) and what it does
+const KEYS: { where: string; rows: [string[], string][] }[] = [
   {
     where: "어디서나",
     rows: [
-      ["F1, ?", "도움말 열기"],
-      ["Esc", "팝업, 대화상자, 고른 문장 닫기"],
+      [["F1", "?"], "도움말 열기"],
+      [["Esc"], "팝업, 대화상자, 고른 문장 닫기"],
     ],
   },
   {
     where: "논문 읽기",
     rows: [
-      ["Ctrl+F", "논문 안에서 찾기"],
-      ["Ctrl+=, Ctrl+-", "확대, 축소"],
-      ["Ctrl+휠, 터치패드 핀치", "커서를 중심으로 확대, 축소"],
-      ["Alt+←, 마우스 뒤로 버튼", "이동하기 전 읽던 곳으로"],
-      ["Alt+→, 마우스 앞으로 버튼", "다시 앞으로"],
+      [["Ctrl+F"], "논문 안에서 찾기"],
+      [["Ctrl+="], "확대"],
+      [["Ctrl+-"], "축소"],
+      [["Ctrl+휠", "터치패드 핀치"], "커서를 중심으로 확대, 축소"],
+      [["Alt+←", "마우스 뒤로 버튼"], "이동하기 전 읽던 곳으로"],
+      [["Alt+→", "마우스 앞으로 버튼"], "다시 앞으로"],
     ],
   },
   {
     where: "피드",
     rows: [
-      ["J, K", "다음 카드, 이전 카드"],
-      ["A", "라이브러리에 추가"],
-      ["L", "나중에"],
-      ["X", "관심 없음"],
-      ["O", "논문 보기 (추가한 논문은 열기)"],
+      [["J"], "다음 카드"],
+      [["K"], "이전 카드"],
+      [["A"], "라이브러리에 추가"],
+      [["L"], "나중에"],
+      [["X"], "관심 없음"],
+      [["O"], "논문 보기 (추가한 논문은 열기)"],
     ],
   },
   {
     where: "그림 크게 보기",
     rows: [
-      ["←, →", "이전 그림, 다음 그림"],
-      ["Esc", "닫기"],
+      [["←"], "이전 그림"],
+      [["→"], "다음 그림"],
+      [["Esc"], "닫기"],
     ],
   },
 ];
@@ -157,15 +161,17 @@ export function HelpDialog(props: { onClose: () => void; onTour: (t: TourName) =
             <table key={g.where} className="help-keys">
               <caption>{g.where}</caption>
               <tbody>
-                {g.rows.map(([k, v]) => (
-                  <tr key={k}>
+                {g.rows.map(([keys, v]) => (
+                  <tr key={keys.join() + v}>
                     <th scope="row">
-                      {k.split(", ").map((x, i) => (
-                        <span key={x}>
-                          {i > 0 && " "}
-                          <kbd>{x}</kbd>
-                        </span>
-                      ))}
+                      <span className="key-set">
+                        {keys.map((x, i) => (
+                          <span key={x}>
+                            {i > 0 && <span className="key-or">또는</span>}
+                            <Combo combo={x} />
+                          </span>
+                        ))}
+                      </span>
                     </th>
                     <td>{v}</td>
                   </tr>

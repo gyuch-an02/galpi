@@ -5,7 +5,7 @@ import { flushSync } from "react-dom";
 import { api, isPhone } from "../engine";
 import { openExternal } from "../lib/open";
 import type { FeedItem, FeedView, FigureInfo } from "../types";
-import { GMark, Icon } from "../ui";
+import { GMark, Icon, KeyHints } from "../ui";
 import { FigureStrip, FigureViewer } from "./Figures";
 import { S2Credit } from "./S2Credit";
 import { EASE_OUT, reducedMotion } from "../lib/motion";
@@ -444,9 +444,22 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
                 {pane === "today"
                   ? isPhone()
                     ? "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 관심 키워드는 PC의 갈피에서 바꿔요."
-                    : "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 반응하지 않은 논문은 일주일 동안 남아 있다가 사라져요. J와 K로 넘기고 A(추가), L(나중에), X(관심 없음)로 바로 고를 수 있어요."
+                    : "라이브러리와 관심 키워드를 보고 매일 10편씩 골라요. 반응하지 않은 논문은 일주일 동안 남아 있다가 사라져요."
                   : "‘나중에’를 누른 논문이에요. 직접 빼기 전까지 남아 있어요."}
               </p>
+              {!isPhone() && (
+                <KeyHints
+                  row
+                  className="feed-keys"
+                  items={[
+                    { keys: ["J", "K"], label: "넘기기" },
+                    { keys: ["A"], label: "추가" },
+                    { keys: ["L"], label: "나중에" },
+                    { keys: ["X"], label: "관심 없음" },
+                    { keys: ["O"], label: "논문 보기" },
+                  ]}
+                />
+              )}
             </div>
             {pane === "today" && view?.canBuild && (
               <div className="lib-head-actions">

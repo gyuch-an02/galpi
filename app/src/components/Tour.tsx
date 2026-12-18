@@ -1,7 +1,7 @@
 // Short tours over the real screen: a spotlight on one part at a time and a note beside it.
 // Each screen has its own tour (library, feed, reading), shown once and replayable from help.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useFocusTrap } from "../ui";
+import { KeyHints, useFocusTrap, type KeyHint } from "../ui";
 
 export type TourName = "library" | "feed" | "reader";
 
@@ -10,6 +10,8 @@ interface Step {
   at: string;
   title: string;
   body: string;
+  /** shortcuts for this part, each on a line of its own under the note */
+  keys?: KeyHint[];
 }
 
 export const TOURS: Record<TourName, Step[]> = {
@@ -42,7 +44,8 @@ export const TOURS: Record<TourName, Step[]> = {
     {
       at: '[data-tour="help"]',
       title: "도움말",
-      body: "단축키와 기능 설명은 언제든 여기서 볼 수 있어요(F1). 이 둘러보기도 여기서 다시 볼 수 있어요.",
+      body: "단축키와 기능 설명은 언제든 여기서 볼 수 있어요. 이 둘러보기도 여기서 다시 볼 수 있어요.",
+      keys: [{ keys: ["F1"], label: "도움말 열기" }],
     },
   ],
   feed: [
@@ -59,7 +62,13 @@ export const TOURS: Record<TourName, Step[]> = {
     {
       at: "article.feed-card:not(.gone) .fc-actions",
       title: "고르기",
-      body: "라이브러리에 추가하거나, 나중에 보거나, 관심 없음으로 넘겨요. J와 K로 카드를 넘기고 A, L, X로 바로 고를 수 있어요. 관심 없음이 쌓일수록 비슷한 논문이 덜 나와요.",
+      body: "라이브러리에 추가하거나, 나중에 보거나, 관심 없음으로 넘겨요. 관심 없음이 쌓일수록 비슷한 논문이 덜 나와요.",
+      keys: [
+        { keys: ["J", "K"], label: "다음 카드, 이전 카드" },
+        { keys: ["A"], label: "라이브러리에 추가" },
+        { keys: ["L"], label: "나중에" },
+        { keys: ["X"], label: "관심 없음" },
+      ],
     },
     {
       at: '[data-tour="later"]',
@@ -96,7 +105,11 @@ export const TOURS: Record<TourName, Step[]> = {
     {
       at: '[data-tour="zoom"]',
       title: "확대와 돌아가기",
-      body: "Ctrl+휠이나 터치패드 핀치로 커서를 중심으로 확대해요. 목차나 인용으로 이동했다가 Alt+←로 읽던 줄에 돌아와요.",
+      body: "커서를 중심으로 확대해요. 목차나 인용으로 이동했다가 읽던 줄로 돌아올 수 있어요.",
+      keys: [
+        { keys: ["Ctrl+휠", "터치패드 핀치"], label: "확대, 축소" },
+        { keys: ["Alt+←"], label: "읽던 줄로 돌아가기" },
+      ],
     },
   ],
 };
@@ -227,6 +240,7 @@ export function Tour(props: { name: TourName; onClose: () => void }) {
         </p>
         <h3>{step.title}</h3>
         <p className="tour-body">{step.body}</p>
+        {step.keys && <KeyHints items={step.keys} className="tour-keys" />}
         <div className="tour-actions">
           <button type="button" className="inline-link" onClick={() => finish(true)}>
             그만 보기

@@ -12,6 +12,7 @@ import { Celebrate, RecordDialog, ReviewDialog, TodayPanel } from "./components/
 import { SignInPanel, Welcome, useSignInWatch } from "./components/Welcome";
 import { Tour, setToursAuto, tourSeen, toursAuto, type TourName } from "./components/Tour";
 import { HelpDialog } from "./components/Help";
+import { Key } from "./ui";
 import { checkForUpdate, type UpdateInfo } from "./lib/updater";
 
 const TABS_KEY = "galpi:tabs";
@@ -657,7 +658,9 @@ export default function App() {
       )}
       {tourOffer && !welcome && !tour && screen === "library" && (
         <div className="tour-offer" role="status">
-          <span>새로 생긴 둘러보기로 갈피의 기능을 1분 안에 볼 수 있어요. 도움말은 F1이에요.</span>
+          <span>
+            새로 생긴 둘러보기로 갈피의 기능을 1분 안에 볼 수 있어요. 도움말은 <Key>F1</Key>을 누르면 열려요.
+          </span>
           <button
             type="button"
             className="primary"

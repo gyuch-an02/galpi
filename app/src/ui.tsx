@@ -387,3 +387,51 @@ export const PAPER_REF_SCALE = 1.2;
 export function paperPopStyle(k: number, text: number, origin: string): React.CSSProperties {
   return { scale: k === 1 ? undefined : String(k), transformOrigin: origin, ["--pop-text" as string]: text, ["--pop-k" as string]: k } as React.CSSProperties;
 }
+
+/* ---- keyboard shortcuts: keys drawn as small key caps, each shortcut on a line of its own ---- */
+
+const KEYCAP = /^[\x20-\x7e←→↑↓]+$/;
+
+/** One key cap. */
+export function Key(props: { children: string }) {
+  return <kbd className="keycap">{props.children}</kbd>;
+}
+
+/** "Ctrl+=" as two key caps; a part that is not a key ("휠", "터치패드 핀치") stays words. */
+export function Combo(props: { combo: string }) {
+  const parts = props.combo === "+" ? ["+"] : props.combo.split(/\+(?!$)/);
+  return (
+    <span className="combo">
+      {parts.map((k, i) => (
+        <span key={i} className="combo-part">
+          {i > 0 && <span className="combo-plus" aria-hidden="true">+</span>}
+          {KEYCAP.test(k) && k.length <= 6 ? <Key>{k}</Key> : <span className="combo-word">{k}</span>}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export type KeyHint = { keys: string[]; label: string };
+
+/** Shortcuts beside prose: each one a line of key caps and what they do ("row" packs them on one line). */
+export function KeyHints(props: { items: KeyHint[]; row?: boolean; className?: string }) {
+  return (
+    <ul className={`key-hints ${props.row ? "row" : ""} ${props.className ?? ""}`} aria-label="단축키">
+      {props.items.map((h) => (
+        <li key={h.keys.join() + h.label}>
+          <span className="key-set">
+            {h.keys.map((k, i) => (
+              <span key={k}>
+                {i > 0 && <span className="key-or">{KEYCAP.test(h.keys[i - 1]) && KEYCAP.test(k) && h.keys[i - 1].length === 1 ? "" : "또는"}</span>}
+                <Combo combo={k} />
+              </span>
+            ))}
+          </span>
+          <span className="key-label">{h.label}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
