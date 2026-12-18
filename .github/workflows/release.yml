@@ -56,7 +56,7 @@ jobs:
           projectPath: app
           tagName: v__VERSION__
           releaseName: Galpi __VERSION__
-          releaseBody: "논문에 파묻히지 말고, 갈피를 잡으세요. PC는 Galpi_*_x64-setup.exe, 안드로이드 폰은 Galpi.apk를 받아 설치해요. 처음 설치하는 방법은 README에 있고, 이미 설치했다면 갈피가 알아서 업데이트해요."
+          releaseBody: "논문에 파묻히지 말고, 갈피를 잡으세요. PC는 Galpi_*_x64-setup.exe, 안드로이드 폰은 Galpi.apk를 받아 설치합니다. 처음 설치하는 방법은 README에 있으며, 이미 설치했다면 갈피가 알아서 업데이트합니다."
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true
