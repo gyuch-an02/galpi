@@ -55,6 +55,9 @@ jobs:
         with:
           workspaces: mobile/src-tauri -> target
 
+      # keep Gradle's downloads between runs: fetching them all each time can hit Maven Central's rate limit
+      - uses: gradle/actions/setup-gradle@v4
+
       - name: Install dependencies
         run: |
           npm ci --prefix app
