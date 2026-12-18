@@ -175,8 +175,8 @@ class Scholar:
         delay = 1.2
         for attempt in range(6):
             async with self._gate:
-                # keep at least ~1 s between requests, as the public limit asks
-                wait = self._last + (0.35 if k else 1.05) - time.monotonic()
+                # keep at least ~1 s between requests: the public limit, and the limit of a new API key
+                wait = self._last + 1.05 - time.monotonic()
                 if wait > 0:
                     await asyncio.sleep(wait)
                 try:
