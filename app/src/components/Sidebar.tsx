@@ -10,6 +10,7 @@ import { applyPageTone, loadPageTone, type PageTone } from "../lib/pagetone";
 import { accountLabel } from "./Welcome";
 import { PhoneDialog, PhoneSettings } from "./PhoneLink";
 import { RelatedPapers } from "./Related";
+import { GuideToggles } from "./Guide";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -276,6 +277,11 @@ export function SideFooter(props: {
             ))}
           </div>
           <PageToneSetting />
+          <h3 style={{ marginTop: 4 }}>읽기 안내</h3>
+          <GuideToggles />
+          <p className="line" style={{ margin: 0 }}>
+            안내 카드는 논문을 처음 열 때 Claude가 한 번 만들어 저장해요. 카드와 예상, 지도를 모두 끄면 만들지 않아요.
+          </p>
           <NotifySettings />
           <PhoneSettings
             onPair={() => {

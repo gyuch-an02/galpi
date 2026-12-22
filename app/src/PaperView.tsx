@@ -3,13 +3,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, chat, isPhone } from "./engine";
 import { queueReading, savePaper } from "./lib/offline";
 import { buildIndex } from "./paper";
-import type { Analysis, Facet, FinishState, Message, OpenedPaper, ReadEvents, Scope, Session } from "./types";
+import type { Analysis, Facet, FinishState, GuideData, Message, OpenedPaper, ReadEvents, Scope, Session } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { Desk, type CiteMark } from "./components/Desk";
 import { Assistant, type AskScope } from "./components/Assistant";
 import { Resizer, useDismiss } from "./ui";
 import { QuizDialog, SessionBar } from "./components/Session";
 import { FinishDialog, FinishSide } from "./components/Finish";
+import { Recap } from "./components/Guide";
+import { useGuidePrefs } from "./lib/guideprefs";
 
 const ALL_ON: Record<Facet, boolean> = { result: true, method: true, novelty: true, limitation: true };
 
@@ -131,6 +133,27 @@ export function PaperView(props: {
   useEffect(() => {
     if (loggedIn && analysisState === "idle") analyze(false);
   }, [loggedIn, analysisState, analyze]);
+
+  // ---- the reading companion: made once per paper, after the summary, if any part of it is on ------
+  const [guide, setGuide] = useState<GuideData | null>(opened.guide ?? null);
+  const prefs = useGuidePrefs();
+  const wantGuide = prefs.cards || prefs.predict || prefs.map;
+  useEffect(() => {
+    if (guide || !wantGuide || !loggedIn || analysisState !== "ready") return;
+    let dead = false;
+    api.guide(sha).then(
+      (g) => {
+        if (dead) return;
+        setGuide(g);
+        if (phone) savePaper({ ...opened, analysis, guide: g, reading: readingRef.current ?? opened.reading });
+      },
+      () => {}, // reading goes on without it; it is tried again the next time the paper is opened
+    );
+    return () => {
+      dead = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [guide, wantGuide, loggedIn, analysisState, sha]);
 
   // ---- reading position -------------------------------------------------------
   const saveTimer = useRef(0);
@@ -356,7 +379,13 @@ export function PaperView(props: {
         sidebarOpen={showSide}
         onToggleSidebar={() => (narrow ? setDrawer((v) => !v) : setSidebarOpen((v) => !v))}
         onOpenPaper={props.onOpenPaper}
-        overlay={overlay}
+        overlay={
+          <>
+            {overlay}
+            <Recap sha={sha} idx={idx} sid={opened.reading} lastRead={opened.lastRead} ready={loggedIn} />
+          </>
+        }
+        guide={guide}
         onBack={props.onBack}
         onAssistant={phone ? () => setSheet(true) : undefined}
       />

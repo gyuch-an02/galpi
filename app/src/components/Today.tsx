@@ -109,7 +109,7 @@ export function TodayPanel(props: {
             </div>
           </div>
         ) : (
-          <div className="tb-pick">
+          <div className="tb-pick none">
             <p className="tb-label">오늘의 한 절</p>
             <p className="tb-sec">오래 손대지 않은 논문에서 5분짜리 절을 골라 드려요.</p>
           </div>

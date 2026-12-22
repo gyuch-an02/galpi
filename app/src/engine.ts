@@ -1,6 +1,6 @@
 // Talks to the Galpi engine: on the PC, the Python program the app starts on 127.0.0.1;
 // on the phone, the same engine on the paired PC, reached over Tailscale with the phone's own token.
-import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureExplain, SectionExplain, RemoteStatus, PaperObjects, EquationExplain, Related, Note, ObjectKind, Bookmark, FinishQuiz, FinishState } from "./types";
+import type { Analysis, AuthStatus, CitationMarker, FeedView, FigureInfo, Folder, Goal, Quiz, ReadEvents, ReviewItem, TodayPick, TodaySummary, LibraryPaper, OpenedPaper, RecentPaper, RefEntry, ResolvedRef, Scope, WholeTranslation, FigureExplain, SectionExplain, RemoteStatus, PaperObjects, EquationExplain, Related, Note, ObjectKind, Bookmark, FinishQuiz, FinishState, GuideData } from "./types";
 
 export interface EngineInfo {
   /** e.g. http://127.0.0.1:47813, or the PC's Tailscale address on the phone */
@@ -192,6 +192,8 @@ export const api = {
   reviews: () => call<{ items: ReviewItem[] }>("GET", "/reviews"),
   reviewAnswer: (sha: string, qi: number, grade: "good" | "hard" | "again") => call<{ due: string; done: boolean }>("POST", "/reviews/answer", { sha, qi, grade }),
   quiz: (sha: string, sec: string) => call<Quiz>("POST", `/papers/${sha}/quiz`, { sec }),
+  guide: (sha: string) => call<GuideData>("POST", `/papers/${sha}/guide`, {}),
+  recap: (sha: string, sid: string) => call<{ story: string; next: string }>("POST", `/papers/${sha}/recap`, { sid }),
   finishState: (sha: string) => call<FinishState>("GET", `/papers/${sha}/finish`),
   finishQuiz: (sha: string) => call<FinishQuiz>("POST", `/papers/${sha}/finish/quiz`, {}),
   finishAnswer: (sha: string, picks: Record<number, number>) => call<FinishQuiz>("POST", `/papers/${sha}/finish/answer`, { picks }),

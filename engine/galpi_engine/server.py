@@ -313,6 +313,13 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
         body = await request.json()
         return web.json_response(service.progress.on_quiz(request.match_info["sha"], body["sec"], bool(body.get("correct"))))
 
+    async def guide(request):
+        return web.json_response(await service.guide.make(request.match_info["sha"]))
+
+    async def recap(request):
+        body = await request.json()
+        return web.json_response(await service.guide.recap(request.match_info["sha"], str(body.get("sid", ""))))
+
     async def finish_state(request):
         return web.json_response(service.finish.state(request.match_info["sha"]))
 
@@ -452,6 +459,8 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
     r.add_post("/reviews/answer", review_answer)
     r.add_post("/papers/{sha}/quiz", quiz)
     r.add_post("/papers/{sha}/quiz/answer", quiz_answer)
+    r.add_post("/papers/{sha}/guide", guide)
+    r.add_post("/papers/{sha}/recap", recap)
     r.add_get("/papers/{sha}/finish", finish_state)
     r.add_post("/papers/{sha}/finish/quiz", finish_quiz)
     r.add_post("/papers/{sha}/finish/answer", finish_answer)

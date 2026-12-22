@@ -450,7 +450,34 @@ class FakeBrain:
             }
         ids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
         heads = re.findall(r"^\- (s\d{4}) ", prompt, re.M)
-        if list((schema.get("properties") or {}).keys()) == ["questions"]:
+        keys = list((schema.get("properties") or {}).keys())
+        if keys == ["story", "next"]:
+            return {"story": "예시 모드의 지난 이야기예요. Claude에 연결하면 지난번까지 읽은 내용이 두세 문장으로 여기에 나와요.", "next": "이제부터는 다음 내용이 이어져요."}
+        if keys == ["cards", "predict"]:
+            body = ids[len(ids) // 40 :]
+            step = max(1, len(body) // 14)
+            says = [
+                "연구자들은 이렇게 생각했어요. 꼭 이렇게 복잡해야 할까? 거기서 이 연구가 시작돼요.",
+                "여기부터는 방법 얘기예요. 처음엔 큰 흐름만 잡고 넘어가도 괜찮아요.",
+                "아, 이 부분은 중요해요! 뒤에 나오는 결과가 전부 이 설정 위에 서 있거든요.",
+                "앞에서 던진 그 질문 기억나세요?" + (f" [{body[0]}]" if body else "") + " 여기가 그 답이에요.",
+            ]
+            cards = [
+                {"id": sid, "part": ["question", "method", "method", "result", "other"][min(4, i * 5 // 13)], "text": f"(예시) {says[i % 4]}"}
+                for i, sid in enumerate(body[::step][:13])
+            ]
+            return {
+                "cards": cards,
+                "predict": {
+                    "before": body[len(body) // 2 + 1] if body else "",
+                    "question": "(예시) 기존 방법과 견주면 어떤 결과가 나왔을 것 같아요?",
+                    "options": ["더 좋아졌다", "비슷했다", "오히려 나빠졌다"],
+                    "answer": 0,
+                    "result": body[len(body) * 2 // 3] if body else "",
+                    "reveal": "실제로는 더 좋아졌어요. 예시 모드의 풀이예요.",
+                },
+            }
+        if keys == ["questions"]:
             sids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
             topics = ["이 논문이 풀려는 문제", "이 논문의 방법", "이 논문의 주요 결과", "결과를 보인 실험", "이 논문의 한계"]
             return {

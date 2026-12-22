@@ -59,6 +59,27 @@ export interface OpenedPaper {
   analysis: Analysis | null;
   reading: string | null;
   messages: Message[];
+  /** the companion's cards, if they were made before */
+  guide?: GuideData | null;
+  /** when the paper was last being read (seconds since 1970) */
+  lastRead?: number | null;
+}
+
+/** What a spot is in the paper's story; it only colours the story map. */
+export type GuidePart = "question" | "method" | "result" | "other";
+
+export interface Predict {
+  before: string;
+  question: string;
+  options: string[];
+  answer: number;
+  result: string;
+  reveal: string;
+}
+
+export interface GuideData {
+  cards: { id: string; part: GuidePart; text: string }[];
+  predict: Predict | null;
 }
 
 export interface AuthStatus {
@@ -333,7 +354,7 @@ export type RemoteStatus = {
 export type Note = {
   id: string;
   /** explain and translate are on sentences; figure, table and equation hold the questions asked in that object's explanation */
-  kind: "explain" | "translate" | ObjectKind;
+  kind: "explain" | "translate" | "guide" | ObjectKind;
   /** the figure, table or equation number, for those kinds */
   n?: string;
   ids: string[];

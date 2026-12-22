@@ -12,7 +12,8 @@ import { loadPageTone } from "./lib/pagetone";
 import { appVersion, checkUpdate, skipUpdate } from "./lib/phoneUpdate";
 import { openExternal } from "./lib/open";
 import { APK_URL } from "./components/PhoneLink";
-import { Icon } from "./ui";
+import { Icon, Wordmark } from "./ui";
+import { GuideToggles } from "./components/Guide";
 
 
 type Theme = "system" | "light" | "dark";
@@ -79,9 +80,7 @@ function PairScreen(props: { onPaired: (pc: PcLink) => void }) {
   };
   return (
     <main className="ph-pair">
-      <div className="wordmark" aria-hidden="true">
-        Galpi
-      </div>
+      <Wordmark height={52} />
       <h1>PC의 갈피와 연결해요</h1>
       <ol>
         <li>PC의 갈피에서 설정을 열고 "폰에서 이 PC의 갈피 쓰기"를 켠 뒤 "폰 연결하기"를 눌러요.</li>
@@ -194,6 +193,10 @@ function SettingsTab(props: {
             </button>
           ))}
         </div>
+      </section>
+      <section>
+        <h2>읽기 안내</h2>
+        <GuideToggles />
       </section>
       <section>
         <h2>폰에 저장한 논문</h2>
@@ -439,9 +442,7 @@ export default function PhoneApp() {
   return (
     <div className="app phone-app">
       <header className="ph-top">
-        <span className="wordmark" aria-hidden="true">
-          Galpi
-        </span>
+        <Wordmark height={34} />
         <span className={`ph-pc ${online === false ? "off" : ""}`}>
           <span className="dot" aria-hidden="true" />
           {pc.pc}

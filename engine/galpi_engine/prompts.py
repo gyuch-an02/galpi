@@ -426,3 +426,83 @@ SECTION_SCHEMA = {
     "required": ["role", "points", "watch"],
     "additionalProperties": False,
 }
+
+
+GUIDE_TASK = """You have read the paper below before the reader did. Now sit beside them and guide them through it with short cards that appear on the page as they reach each spot.
+
+Write 10 to 15 cards (fewer only if the paper is very short), spread from the introduction to the discussion, at the spots where a word from you helps most. Each card has:
+- id: the ID of the sentence the card sits on. Choose the exact sentence it is about, not the heading, unless the card introduces a whole section.
+- part: what this spot is in the paper's story: "question" (why they did it, what they wondered), "method" (how they went about it), "result" (what they found), "other" (anything else: limits, meaning, background). This only colours a small map; never write it in the card.
+- text: what you say, one to three Korean sentences, at most 130 characters in all.
+
+How to talk:
+- Like a warm, sharp assistant sitting next to the reader, in spoken 해요체. Speak to the reader directly.
+- Vary what you do from card to card, as a person would. For example: say what the coming part is for ("여기부터는 데이터를 어떻게 모았는지 얘기예요. 바쁘면 가볍게 넘겨도 괜찮아요."); point at what matters and why ("아, 이 문장은 중요해요! 뒤의 결과가 전부 이 가정 위에 서 있거든요."); voice the question the researchers had ("연구자들은 이렇게 생각했어요. 내성을 미리 예측할 수는 없을까? 거기서 나온 게 바로 이 방법이에요."); give an everyday comparison for a hard idea; recall something from earlier in other words when it returns; invite the reader to look at a figure or to doubt a claim.
+- Never use the same opening twice. No labels, titles, lists, emoji or markdown.
+- Say something the sentence itself does not say outright. Do not merely translate or summarise it.
+- Be honest about importance: tell them what can be skimmed too. At most four cards may say a spot is important.
+- When you recall something from earlier, put the ID of that earlier sentence in square brackets right after it, like [s0042], so the reader can jump back. Use IDs in no other way.
+
+Also write one prediction for the reader to make before the results:
+- before: the ID of a sentence just before or at the start of the results, where the reader already knows the question and the method.
+- question: one short Korean question about how one main result turned out, in the same friendly voice. Ask about a direction, a comparison or a surprise, not an exact number.
+- options: two or three short Korean guesses, all plausible, exactly one right.
+- answer: the position (from 0) of the right one. Vary it.
+- result: the ID of the later sentence that states this result. It must come after "before".
+- reveal: one or two Korean sentences telling what really happened and why, worded so it fits whether the reader guessed right or wrong.
+
+PAPER
+{paper}"""
+
+GUIDE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["cards", "predict"],
+    "properties": {
+        "cards": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "part", "text"],
+                "properties": {
+                    "id": {"type": "string"},
+                    "part": {"type": "string", "enum": ["question", "method", "result", "other"]},
+                    "text": {"type": "string"},
+                },
+            },
+        },
+        "predict": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["before", "question", "options", "answer", "result", "reveal"],
+            "properties": {
+                "before": {"type": "string"},
+                "question": {"type": "string"},
+                "options": {"type": "array", "items": {"type": "string"}},
+                "answer": {"type": "integer"},
+                "result": {"type": "string"},
+                "reveal": {"type": "string"},
+            },
+        },
+    },
+}
+
+RECAP_TASK = """The reader stopped partway through a paper some time ago and has just opened it again. Remind them where they were, like a friendly assistant, in spoken Korean 해요체.
+
+- story: what the paper has told them so far, in two or three short sentences (at most 200 characters): the question, the approach, and what has been shown up to where they stopped. Use only the part they have read; do not give away what comes later.
+- next: one short sentence on what the part right after this is about, without giving away results.
+Write no sentence IDs.
+
+WHAT THEY HAVE READ
+{read}
+
+WHAT COMES RIGHT AFTER
+{ahead}"""
+
+RECAP_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["story", "next"],
+    "properties": {"story": {"type": "string"}, "next": {"type": "string"}},
+}

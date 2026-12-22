@@ -4615,10 +4615,6 @@ html.phone body {
   height: 52px;
   padding: 0 16px;
 }
-.ph-top .wordmark {
-  font-size: 28px;
-  line-height: 1;
-}
 .ph-pc {
   display: inline-flex;
   align-items: center;
@@ -4764,10 +4760,6 @@ html.phone body {
   gap: 16px;
   background: var(--ground);
   color: var(--ink);
-}
-.ph-pair .wordmark {
-  font-size: 44px;
-  line-height: 1;
 }
 .ph-pair h1 {
   margin: 8px 0 0;
@@ -6069,4 +6061,260 @@ html.phone body {
   .bm-empty {
     flex-direction: column;
   }
+}
+
+/* ---- the reading companion: cards beside the sentences, the story map, the story so far ---- */
+:root {
+  --ask: #eeb3c6;
+  --other: #b9c4be;
+}
+.guide-card {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 8px 12px 12px;
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 4px 10px rgba(var(--shadow-rgb), 0.08), 0 14px 32px rgba(var(--shadow-rgb), 0.16);
+  font-size: calc(15px * var(--pop-text, 1));
+  line-height: 1.6;
+  cursor: auto;
+  animation: guide-in var(--dur-state) var(--ease-out);
+}
+/* the tail points at the sentence the card is about */
+.guide-card::after {
+  content: "";
+  position: absolute;
+  left: var(--tail);
+  bottom: -5px;
+  width: 11px;
+  height: 11px;
+  background: var(--card);
+  transform: rotate(45deg);
+  border-radius: 0 0 3px 0;
+}
+@keyframes guide-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.guide-say {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.guide-say p {
+  margin: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.guide-ask {
+  font-size: 0.93em;
+}
+.guide-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.guide-options button {
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--fill2);
+  box-shadow: inset 0 0 0 1px var(--composer-edge);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.45;
+  text-align: left;
+  cursor: pointer;
+}
+.guide-options button:hover {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.guide-options button[aria-checked="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.guide-card .cite {
+  min-width: 1.35em;
+  height: 1.35em;
+  line-height: 1.35em;
+  padding: 0 0.35em;
+  border-radius: 0.7em;
+  font-size: 0.75em;
+  vertical-align: 0.15em;
+}
+.part-question {
+  --part: var(--ask);
+}
+.part-method {
+  --part: var(--meth);
+}
+.part-result {
+  --part: var(--res);
+}
+.part-other {
+  --part: var(--other);
+}
+.note-chip.guide-chip {
+  background: var(--part);
+  color: #1c2a23;
+}
+.note-chip.guide-chip:hover {
+  filter: brightness(1.06);
+}
+
+.story-map {
+  position: absolute;
+  z-index: 3;
+  right: 14px;
+  top: 72px;
+  bottom: 20px;
+  width: 8px;
+  border-radius: 4px;
+  background: rgba(var(--shadow-rgb), 0.08);
+}
+[data-theme="dark"] .story-map {
+  background: rgba(255, 255, 255, 0.09);
+}
+.story-here {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  opacity: 0.3;
+}
+.story-dot {
+  position: absolute;
+  left: 50%;
+  width: 24px;
+  height: 18px;
+  margin: -9px 0 0 -12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.story-dot::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--part);
+  box-shadow: 0 0 0 2px var(--desk), 0 0 0 3px rgba(var(--shadow-rgb), 0.16);
+  transform: translate(-50%, -50%);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+.story-dot.guess::before {
+  border-radius: 3px;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.story-dot:hover::before,
+.story-dot.on::before,
+.story-dot:focus-visible::before {
+  transform: translate(-50%, -50%) scale(1.35);
+}
+.story-dot.guess:hover::before,
+.story-dot.guess.on::before {
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.3);
+}
+.story-tip {
+  position: absolute;
+  right: 22px;
+  width: 250px;
+  padding: 10px 14px 12px;
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 12px 28px rgba(var(--shadow-rgb), 0.16);
+  transform: translateY(-20px);
+  pointer-events: none;
+}
+.story-key {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 7px;
+  background: var(--part);
+  color: #1c2a23;
+  font-size: 13px;
+  font-weight: 650;
+}
+.story-tip p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 21px;
+  word-break: keep-all;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* a thumb cannot aim at the marks: on the phone the map only shows the way */
+.phone .story-map {
+  right: 3px;
+  width: 4px;
+  pointer-events: none;
+}
+.phone .story-dot::before {
+  width: 8px;
+  height: 8px;
+}
+
+.recap {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 20px;
+  width: min(520px, calc(100% - 48px));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 10px 16px 16px;
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--card-edge), 0 6px 14px rgba(var(--shadow-rgb), 0.08), 0 20px 48px rgba(var(--shadow-rgb), 0.2);
+}
+.recap > div {
+  flex: 1;
+  min-width: 0;
+}
+.recap p {
+  margin: 0 0 6px;
+  font-size: 15px;
+  line-height: 24px;
+  word-break: keep-all;
+}
+.recap .recap-wait {
+  color: var(--ink2);
+}
+.recap .primary {
+  margin-top: 6px;
+  height: 36px;
+}
+.ph-settings .toggle {
+  min-height: 44px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .guide-card {
+    animation: none;
+  }
+}
+.tb-pick.none {
+  grid-template-columns: minmax(0, 1fr);
 }

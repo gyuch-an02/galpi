@@ -5,17 +5,21 @@ import { api, isPhone } from "../engine";
 import { pdfBytes } from "../lib/offline";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
-import type { Analysis, CitationMarker, Facet, Note, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
+import type { Analysis, CitationMarker, Facet, GuideData, Note, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
 import { GMark, Icon, IconButton, Menu, PAPER_REF_SCALE, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited, type CiteHandlers } from "./Cited";
 import { RefPop } from "./RefPop";
 import { FigPop, OBJECT_NAME } from "./FigPop";
+import { GUIDE_W, GuideCard, GuideChip, StoryMap, guideStops, useGuess, type GuideStop } from "./Guide";
+import { useGuidePrefs } from "../lib/guideprefs";
 import { reducedMotion } from "../lib/motion";
 
 export interface CiteMark {
   id: string;
   n: number;
 }
+
+const NOTE_NAME = { explain: "풀어 쓰기", translate: "번역", guide: "읽기 안내" };
 
 const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
 
@@ -134,6 +138,8 @@ export function Desk(props: {
   onToggleSidebar: () => void;
   onOpenPaper: (p: { sha: string; path?: string }) => void;
   overlay?: React.ReactNode;
+  /** the companion's cards for this paper */
+  guide: GuideData | null;
   /** on the phone: a way back to the library, and a button that brings up the assistant */
   onBack?: () => void;
   onAssistant?: () => void;
@@ -426,6 +432,9 @@ export function Desk(props: {
 
   // ---- scrolling: visible pages, page number, reading position ----------------
   const saveTimer = useRef<number>(0);
+  const [ahead, setAhead] = useState<string | null>(null);
+  // Two columns: going back up a page after its lower part means the right column is being read.
+  const turn = useRef<{ page: number; low: number; right: boolean }>({ page: -1, low: 0, right: false });
   const jumping = useRef(false);
   const onReadingRef = useRef(props.onReading);
   onReadingRef.current = props.onReading;
@@ -457,12 +466,27 @@ export function Desk(props: {
     const p = pageAt(line);
     setPageNo(p);
     if (!ready.current) return;
+    const t = turn.current;
+    if (t.page !== p) turn.current = { page: p, low: top, right: false };
+    else {
+      t.low = Math.max(t.low, top);
+      if (t.low - top > el.clientHeight * 0.25) t.right = true;
+    }
+    const mid = pages[p][0] / 2 - 4;
+    const turned = turn.current.right && (idx.byPage[p] ?? []).filter((x) => isReadable(x) && rectsOn(x.rects, p).some((q) => q[1] >= mid)).length > 5;
+    const inColumn = (x: { rects: Rect[] }) => !turned || rectsOn(x.rects, p).some((q) => q[1] >= mid);
+    // the companion speaks a little ahead of the reading line, while its card still has room above
+    const aheadY = top + el.clientHeight * 0.46;
+    const ap = pageAt(aheadY);
+    const aheadPt = (aheadY - offsets[ap]) / s;
+    const next = (idx.byPage[ap] ?? []).find((x) => isReadable(x) && (ap !== p || inColumn(x)) && rectsOn(x.rects, ap).some((q) => q[4] >= aheadPt && (ap !== p || !turned || q[1] >= mid)));
+    if (next) setAhead(next.id);
     if (pinned.current) {
       if (Math.abs(top - pinned.current.top) < el.clientHeight * 0.5) return;
       pinned.current = null;
     }
     const ptY = (line - offsets[p]) / s;
-    const cands = (idx.byPage[p] ?? []).filter((x) => isReadable(x));
+    const cands = (idx.byPage[p] ?? []).filter((x) => isReadable(x) && inColumn(x));
     let pick = cands[cands.length - 1];
     for (const c of cands) {
       const rs = rectsOn(c.rects, p);
@@ -612,7 +636,7 @@ export function Desk(props: {
   }, [clearSel, zoomTo, s]);
 
   const onPageClick = (page: number, e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("button, input, textarea, .pcard, .term-pop, .ref-pop, .pickbar, .note-chip")) return;
+    if ((e.target as HTMLElement).closest("button, input, textarea, .pcard, .term-pop, .ref-pop, .pickbar, .note-chip, .guide-card")) return;
     setFigPop(null);
     const box = e.currentTarget.getBoundingClientRect();
     const hit = hitTest(idx, page, (e.clientX - box.left) / s, (e.clientY - box.top) / s);
@@ -683,7 +707,7 @@ export function Desk(props: {
     setMore("");
     const at = n.thread.length;
     changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: [...x.thread, { q }] } : x)));
-    const base = n.kind === "explain" ? n.text ?? "" : (n.items ?? []).map((x) => x.ko).join(" ");
+    const base = n.kind !== "translate" ? n.text ?? "" : (n.items ?? []).map((x) => x.ko).join(" ");
     try {
       const r = await api.noteAsk(sha, n.ids, base, n.thread.filter((t) => t.a), q);
       changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, a: r.text } : t)) } : x)));
@@ -831,6 +855,83 @@ export function Desk(props: {
     if (findAt < 0) remember();
     setFindAt(i);
     scrollToSentence(matches[i], 0.35);
+  };
+
+  // ---- the companion: the last card reached while reading unfolds; the rest wait as marks --------
+  const gprefs = useGuidePrefs();
+  const [guess, makeGuess] = useGuess(sha);
+  const stops = useMemo(() => guideStops(props.guide, gprefs, idx, guess), [props.guide, gprefs, idx, guess]);
+  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [handGuide, setHandGuide] = useState<string | null>(null);
+  const reachedGuide = useMemo(() => {
+    if (!readingSid) return null;
+    const at = Math.max(idx.order.get(readingSid) ?? -1, ahead ? idx.order.get(ahead) ?? -1 : -1);
+    let last: GuideStop | null = null;
+    for (const g of stops) if (idx.order.get(g.id)! <= at) last = g;
+    // a card stays a few sentences, then folds by itself
+    return last && at - idx.order.get(last.id)! <= 8 ? last.id : null;
+  }, [stops, readingSid, ahead, idx]);
+  // a card opened by hand gives way when reading goes on to a later one; the cards that the page
+  // passes on its way to a mark clicked on the map do not count
+  const handAt = useRef(0);
+  const openByHand = (id: string) => {
+    handAt.current = Date.now();
+    setHandGuide(id);
+  };
+  useEffect(() => {
+    if (Date.now() - handAt.current < 1500) return;
+    setHandGuide((h) => (h && reachedGuide && idx.order.get(reachedGuide)! > idx.order.get(h)! ? null : h));
+  }, [reachedGuide, idx]);
+  // one thing at a time on the page: a picked sentence or an open pop-up folds the card
+  const pageBusy = sel.length > 0 || !!openNote || !!term || refPop !== null || !!figPop || pickMode;
+  const openGuide = pageBusy ? null : (handGuide ?? (reachedGuide && !folded.has(reachedGuide) ? reachedGuide : null));
+  const foldGuide = (id: string) => {
+    setHandGuide(null);
+    setFolded((f) => new Set(f).add(id));
+  };
+  const guideNote = (id: string) => notes.find((n) => n.kind === "guide" && n.ids[0] === id);
+  /** go on asking from a card: the thread is a note on the card's sentence */
+  const askFromGuide = (g: GuideStop) => {
+    const have = guideNote(g.id);
+    const id = have?.id ?? `g${Date.now().toString(36)}`;
+    if (!have) changeNotes((ns) => [...ns, { id, kind: "guide", ids: [g.id], text: g.text, thread: [], at: Date.now() }]);
+    setMore("");
+    setDropAsk(false);
+    setOpenNote(id);
+  };
+  const mapH = offsets.length ? offsets[offsets.length - 1] + pages[pages.length - 1][1] * s + PAD_BOTTOM : 1;
+  const mapAt = (id: string) => {
+    const r = idx.byId.get(id)?.rects[0];
+    return r ? (offsets[r[0]] + r[2] * s) / mapH : null;
+  };
+  const guideUi = (p: number) => {
+    const g = openGuide ? stops.find((x) => x.id === openGuide) : null;
+    const first = g ? idx.byId.get(g.id)?.rects[0] : undefined;
+    if (!g || !first || first[0] !== p) return null;
+    // on the phone the page is small, so the card keeps a size that can be read
+    const k = Math.max(popK, isPhone() ? 0.95 : 0.75);
+    const room = Math.min(pages[p][0] * s, scroller.current?.clientWidth ?? Infinity) - 16;
+    // no wider than the column it is in, so the other column stays readable
+    const col = Math.max(0, ...(idx.byPage[p] ?? []).flatMap((x) => rectsOn(x.rects, p).filter((r) => Math.abs(r[1] - first[1]) < 14).map((r) => r[3] - r[1])));
+    const width = Math.min(GUIDE_W, room / k, Math.max(280, (col * s + 24) / k));
+    const left = popLeft(p, first[1] * s - 12, width * k);
+    return (
+      <GuideCard
+        key={g.id}
+        stop={g}
+        left={left}
+        bottom={pages[p][1] * s - first[2] * s + 9}
+        width={width}
+        k={k}
+        tail={Math.max(16, Math.min(width - 30, (first[1] * s - left) / k + 10))}
+        guess={guess}
+        onGuess={makeGuess}
+        asked={guideNote(g.id)?.thread.filter((t) => t.a).length ?? 0}
+        onAsk={() => askFromGuide(g)}
+        onFold={() => foldGuide(g.id)}
+        cite={popLinks}
+      />
+    );
   };
 
   // ---- what goes on each page ---------------------------------------------------------
@@ -1044,8 +1145,35 @@ export function Desk(props: {
     }
     // folded notes: a chip in the margin beside the first line of their sentences
     const placedChips: { x: number; y: number }[] = [];
+    for (const g of stops) {
+      if (g.id === openGuide) continue;
+      const rs = rectsOn(idx.byId.get(g.id)!.rects, p);
+      if (!rs.length || idx.byId.get(g.id)!.rects[0][0] !== p) continue;
+      const size = 26;
+      let x = Math.min(...rs.map((q) => q[1])) * s - size - 6;
+      if (x < 2) x = 2;
+      const y = rs[0][2] * s + ((rs[0][4] - rs[0][2]) * s - size) / 2;
+      placedChips.push({ x, y });
+      out.push(
+        <GuideChip
+          key={`guide${g.id}`}
+          stop={g}
+          x={x}
+          y={y}
+          asked={guideNote(g.id)?.thread.filter((t) => t.a).length ?? 0}
+          onOpen={() => {
+            clearSel();
+            setTerm(null);
+            setRefPop(null);
+            setFigPop(null);
+            openByHand(g.id);
+          }}
+        />,
+      );
+    }
     for (const n of notes) {
-      if (n.id === openNote) continue;
+      // a question asked from a card is counted on the card's own mark
+      if (n.id === openNote || (n.kind === "guide" && stops.some((g) => g.id === n.ids[0]))) continue;
       const first = idx.byId.get(n.ids[0]);
       const r = first?.rects.find((q) => q[0] === p);
       if (!first || !r || first.rects[0][0] !== p) continue;
@@ -1059,7 +1187,7 @@ export function Desk(props: {
       while (placedChips.some((c) => Math.abs(c.x - x) < size && Math.abs(c.y - y) < size)) y += size + 4;
       placedChips.push({ x, y });
       const asked = n.thread.filter((t) => t.a).length;
-      const label = `${n.kind === "explain" ? "풀어 쓰기" : "번역"} 메모 펼치기${asked ? `, 질문 ${asked}개` : ""}`;
+      const label = `${NOTE_NAME[n.kind as "explain"]} 메모 펼치기${asked ? `, 질문 ${asked}개` : ""}`;
       out.push(
         <button
           key={`chip${n.id}`}
@@ -1079,7 +1207,7 @@ export function Desk(props: {
             setOpenNote(n.id);
           }}
         >
-          {n.kind === "explain" ? <GMark size={14} /> : <Icon name="translate" size={13} />}
+          {n.kind !== "translate" ? <GMark size={14} /> : <Icon name="translate" size={13} />}
           {asked > 0 && <span className="note-count">{asked}</span>}
         </button>,
       );
@@ -1161,7 +1289,7 @@ export function Desk(props: {
     const bb = bbox(note.ids.flatMap((id) => rectsOn(idx.byId.get(id)?.rects ?? [], p)));
     const left = popLeft(p, bb.x1 * s - CARD_W * popK, CARD_W * popK);
     const top = Math.max(...lastRs.map((r) => r[4])) * s + 12;
-    const title = note.kind === "explain" ? "풀어 쓰기" : "번역";
+    const title = NOTE_NAME[note.kind as "explain"];
     const n = note;
     const waiting = n.thread.some((t) => !t.a && !t.error);
     const cite = { ...popLinks, numbers: new Map<string, number>() };
@@ -1169,7 +1297,7 @@ export function Desk(props: {
       <Floating key={`note${n.id}`} kind="explain" className="pcard note-card" label={title} style={{ left, top }} k={popK}
         head={<>
           <h3>
-            <span className="spark">{n.kind === "explain" ? <GMark size={18} /> : <Icon name="translate" size={16} />}</span>
+            <span className="spark">{n.kind !== "translate" ? <GMark size={18} /> : <Icon name="translate" size={16} />}</span>
             {title}
           </h3>
           <div style={{ display: "flex", gap: 2 }}>
@@ -1210,7 +1338,7 @@ export function Desk(props: {
         <div className="note-body">
           {n.error ? (
             <p className="text" style={{ color: "var(--warn)" }}>{n.error}</p>
-          ) : n.kind === "explain" ? (
+          ) : n.kind !== "translate" ? (
             n.text ? (
               <p className="text">
                 <Cited text={n.text} cite={cite} />
@@ -1568,6 +1696,7 @@ export function Desk(props: {
                     onClick={(e) => onPageClick(p, e)}
                   >
                     {layer(p)}
+                    {guideUi(p)}
                     {pickUi(p)}
                     {noteUi(p)}
                     {termUi(p)}
@@ -1581,6 +1710,22 @@ export function Desk(props: {
         )}
         <div style={{ height: PAD_BOTTOM }} />
       </div>
+
+      {gprefs.map && scale !== null && !tr && (
+        <StoryMap
+          stops={stops.flatMap((stop) => {
+            const at = mapAt(stop.id);
+            return at === null ? [] : [{ stop, at }];
+          })}
+          here={readingSid ? mapAt(readingSid) : null}
+          current={openGuide}
+          onGo={(id) => {
+            clearSel();
+            goSentence(id);
+            openByHand(id);
+          }}
+        />
+      )}
 
       {tr && (
         <section className="trpanel" aria-label={tr.title}>

@@ -15,6 +15,7 @@ from typing import AsyncIterator
 from . import prompts
 from .brain import DEFAULT_MODEL, BrainError
 from .finish import Finish
+from .guide import Guide
 from .pdfmap import PaperMap, Section, Sentence, build_map, numbered_text, sha256_file
 from .refs import find_citations
 from .scholar import ScholarError
@@ -62,6 +63,7 @@ class Service:
 
         self.progress = Progress(self)
         self.finish = Finish(self)
+        self.guide = Guide(self)
         self._tr_jobs: dict[str, dict] = {}
         self._sec_jobs: dict[str, asyncio.Future] = {}
         self.figures_dir = store.path.parent / "figures"
@@ -93,6 +95,8 @@ class Service:
             "analysis": json.loads(row["analysis_json"]) if row and row["analysis_json"] else None,
             "reading": row["reading_sid"] if row else None,
             "messages": self.store.messages(sha),
+            "guide": self.guide.kept(sha),
+            "lastRead": self.guide.last_read(sha),
         }
 
     def paper_path(self, sha: str) -> str:
@@ -733,7 +737,7 @@ class Service:
         valid = {s.id for s in self._map(sha).sentences}
         clean = []
         for n in notes[: self.NOTE_LIMIT]:
-            if not isinstance(n, dict) or n.get("kind") not in ("explain", "translate", "figure", "table", "equation"):
+            if not isinstance(n, dict) or n.get("kind") not in ("explain", "translate", "guide", "figure", "table", "equation"):
                 continue
             ids = [i for i in (n.get("ids") or []) if i in valid][:40]
             obj = n["kind"] in ("figure", "table", "equation")

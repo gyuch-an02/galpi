@@ -1,7 +1,7 @@
 {
   "name": "galpi-mobile",
   "private": true,
-  "version": "0.1.27",
+  "version": "0.1.28",
   "description": "Galpi for Android: the app's screens, talking to the paired PC",
   "scripts": {
     "tauri": "tauri"
