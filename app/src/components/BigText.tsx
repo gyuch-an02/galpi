@@ -7,6 +7,7 @@ import { buildFlow, plain, type Block, type Crop } from "../lib/flow";
 import { reducedMotion } from "../lib/motion";
 import { paperObjects, pdfBytes } from "../lib/offline";
 import { loadPdf, renderCrop, type PDFDocumentProxy } from "../lib/pdf";
+import { useTranslate, type Wanted } from "../lib/usetranslate";
 import { useNotes } from "../lib/usenotes";
 import { FACET_CLASS, textOf, visibleHighlights, type PaperIndex } from "../paper";
 import type { Analysis, Facet, GuideData, Note, ObjectKind, PaperObjects } from "../types";
@@ -129,12 +130,86 @@ export function BigText(props: {
     return () => window.clearTimeout(t);
   }, [objs, props.initialSid, goTo]);
 
+  // ---- translation under each paragraph: one at a time, or all of them along the way ------------
+  const [withKo, setWithKo] = useState(() => localStorage.getItem("galpi:big-ko") === "1");
+  /** paragraphs that go against the setting: opened by hand, or closed by hand while all are open */
+  const [flip, setFlip] = useState<Set<string>>(new Set());
+  const koOpen = (key: string) => withKo !== flip.has(key);
+  const tr = useTranslate(sha, withKo || flip.size > 0);
+  const near = useRef(new Set<string>());
+  const wantOf = useMemo(() => {
+    const m = new Map<string, Wanted>();
+    for (const b of blocks) {
+      const ids = b.t === "object" ? b.caption : b.t === "mixed" ? [b.id] : b.t === "para" || b.t === "shape" || b.t === "caption" ? b.ids : [];
+      if (ids.length) m.set(b.key, { key: b.key, ids });
+    }
+    return m;
+  }, [blocks]);
+  // with all of them on, ask for the paragraphs on the screen and a little below it
+  const { want } = tr;
+  const gate = useRef({ flip, failed: tr.failed });
+  gate.current = { flip, failed: tr.failed };
+  useEffect(() => {
+    const box = scroller.current;
+    if (!withKo || !box || !objs) return;
+    let t = 0;
+    const io = new IntersectionObserver(
+      (es) => {
+        for (const e of es) {
+          const key = (e.target as HTMLElement).dataset.key!;
+          if (e.isIntersecting) near.current.add(key);
+          else near.current.delete(key);
+        }
+        window.clearTimeout(t);
+        // a quick fling through the paper asks for nothing on its way
+        t = window.setTimeout(() => {
+          const g = gate.current;
+          want([...wantOf.values()].filter((w) => near.current.has(w.key) && !g.flip.has(w.key) && !g.failed.has(w.key)), "instead");
+        }, 350);
+      },
+      { root: box, rootMargin: "0px 0px 70% 0px" },
+    );
+    box.querySelectorAll("[data-block]").forEach((el) => io.observe(el));
+    return () => {
+      window.clearTimeout(t);
+      io.disconnect();
+      near.current.clear();
+    };
+  }, [withKo, objs, wantOf, want]);
+  const flipOne = (key: string) => {
+    const w = wantOf.get(key);
+    if (!w) return;
+    if (!koOpen(key)) want([w], "first");
+    setFlip((f) => {
+      const n = new Set(f);
+      if (!n.delete(key)) n.add(key);
+      return n;
+    });
+  };
+  const flipAll = () => {
+    hold();
+    setFlip(new Set());
+    setWithKo((v) => {
+      localStorage.setItem("galpi:big-ko", v ? "0" : "1");
+      return !v;
+    });
+  };
+
   // a new letter size keeps the sentence being read where it was
-  const keep = useRef<{ id: string; top: number } | null>(null);
+  const keep = useRef<{ el: HTMLElement; top: number } | null>(null);
+  const hold = () => {
+    const box = scroller.current;
+    if (!box) return;
+    const line = box.getBoundingClientRect().top + box.clientHeight * 0.3;
+    // the first original thing at or under the reading line: a translation may be about to fold away
+    for (const el of box.querySelectorAll<HTMLElement>("[data-sid], figure, .big-guide")) {
+      if (el.getBoundingClientRect().bottom < line) continue;
+      keep.current = { el, top: el.getClientRects()[0].top };
+      return;
+    }
+  };
   const resize = (d: number) => {
-    const id = lineSid();
-    const el = id ? elOf(id) : null;
-    if (id && el) keep.current = { id, top: el.getClientRects()[0].top };
+    hold();
     setStep((s) => {
       const n = Math.min(SIZES.length - 1, Math.max(0, s + d));
       localStorage.setItem("galpi:big-size", String(SIZES[n]));
@@ -144,15 +219,14 @@ export function BigText(props: {
   useLayoutEffect(() => {
     const k = keep.current;
     keep.current = null;
-    const el = k ? elOf(k.id) : null;
     const box = scroller.current;
-    if (!k || !el || !box) return;
+    if (!k || !box) return;
     // the browser holds a spot of its own while the text reflows; only one of the two may move the page
     box.style.setProperty("overflow-anchor", "none");
-    box.scrollTop += el.getClientRects()[0].top - k.top;
+    box.scrollTop += k.el.getClientRects()[0].top - k.top;
     const t = window.setTimeout(() => box.style.removeProperty("overflow-anchor"), 200);
     return () => window.clearTimeout(t);
-  }, [step, elOf]);
+  }, [step, withKo]);
 
   // ---- reading position ----------------------------------------------------------------------
   const timer = useRef(0);
@@ -251,7 +325,7 @@ export function BigText(props: {
   const pick = (e: React.MouseEvent) => {
     const t = e.target as HTMLElement;
     if (t.closest("button, input, .big-guide")) return;
-    const id = t.closest<HTMLElement>("[data-sid]")?.dataset.sid;
+    const id = t.closest<HTMLElement>("[data-sid]")?.dataset.sid ?? t.closest<HTMLElement>("[data-ko]")?.dataset.ko;
     if (!id) {
       if (sel.length) setSel([]);
       else bar.toggle();
@@ -309,6 +383,40 @@ chips.get(id)?.map((n) => (
       </span>
     ));
 
+  const koButton = (key: string) => (
+    <button type="button" className="ko-btn" aria-expanded={koOpen(key)} aria-label={koOpen(key) ? "문단 번역 접기" : "문단 번역 펼치기"} onClick={() => flipOne(key)}>
+      <Icon name="translate" size={17} />
+    </button>
+  );
+  /** a paragraph's translation, sentence by sentence, so a tap on one finds its original */
+  const koUnder = (key: string) => {
+    const w = wantOf.get(key);
+    if (!w || !koOpen(key)) return null;
+    const got = w.ids.filter((id) => tr.ko.has(id));
+    const fail = tr.failed.get(key);
+    if (!got.length && !fail && !tr.busy.has(key) && !flip.has(key)) return null;
+    return (
+      <div className="ko-under" lang="ko">
+        {got.map((id) => (
+          <span key={id} data-ko={id} className={`bs ${sel.includes(id) ? "picked" : ""}`}>
+            {tr.ko.get(id)}{" "}
+          </span>
+        ))}
+        {got.length < w.ids.length &&
+          (fail ? (
+            <span className="ko-fail">
+              {fail}{" "}
+              <button type="button" className="inline-link" onClick={() => want([w], "first")}>
+                다시 시도
+              </button>
+            </span>
+          ) : (
+            <span className="ko-wait">번역하는 중이에요</span>
+          ))}
+      </div>
+    );
+  };
+
   const gButton = (kind: ObjectKind, n: string) => (
     <button type="button" className="big-g" aria-label={`${OBJECT_NAME[kind](n)} 설명 보기`} onClick={() => setObj({ kind, n })}>
       <GMark size={20} />
@@ -330,9 +438,19 @@ chips.get(id)?.map((n) => (
           </h2>
         );
       case "para":
-        return <p>{words(b.ids)}</p>;
+        return (
+          <p>
+            {words(b.ids)}
+            {koButton(b.key)}
+          </p>
+        );
       case "caption":
-        return <p className="big-caption">{words(b.ids)}</p>;
+        return (
+          <p className="big-caption">
+            {words(b.ids)}
+            {koButton(b.key)}
+          </p>
+        );
       case "shape":
         return (
           <div className={`big-shape ${b.eq ? "eq" : ""}`}>
@@ -343,6 +461,7 @@ chips.get(id)?.map((n) => (
             </div>
             {b.eq && gButton("equation", b.eq)}
             {b.ids.map((id) => chipsOf(id))}
+            {koButton(b.key)}
           </div>
         );
       case "mixed":
@@ -358,7 +477,11 @@ chips.get(id)?.map((n) => (
               <span data-sid={b.id} className={`bs ${look.get(b.id) ?? ""}`}>
                 {plain(v)}
               </span>
-              {!b.parts.slice(i + 1).some((x) => x[0] === "text") && chipsOf(b.id)}
+              {!b.parts.slice(i + 1).some((x) => x[0] === "text") && (
+                <>
+                  {chipsOf(b.id)} {koButton(b.key)}
+                </>
+              )}
             </p>
           );
         });
@@ -369,7 +492,9 @@ chips.get(id)?.map((n) => (
               <PageCrop doc={doc} crop={{ page: b.obj.page, box: b.box, hide: [] }} label={OBJECT_NAME[b.obj.kind](b.obj.n)} />
               {gButton(b.obj.kind, b.obj.n)}
             </div>
-            {b.caption.length > 0 && <figcaption>{plain(textOf(idx, b.caption))}</figcaption>}
+            {b.caption.length > 0 && <figcaption>
+                {plain(textOf(idx, b.caption))} {koButton(b.key)}
+              </figcaption>}
           </figure>
         );
     }
@@ -406,6 +531,9 @@ chips.get(id)?.map((n) => (
         <button type="button" className="big-a" aria-label="글자 크게" disabled={step === SIZES.length - 1} onClick={() => resize(1)}>
           가
         </button>
+        <button type="button" className="tog" aria-label="문단마다 번역 함께 보기" aria-pressed={withKo} onClick={flipAll}>
+          <Icon name="translate" size={20} />
+        </button>
         <span className="num big-share" aria-label={`${share}% 읽음`}>
           {share}%
         </span>
@@ -434,6 +562,7 @@ chips.get(id)?.map((n) => (
                 </aside>
               ))}
               {draw(b)}
+              {koUnder(b.key)}
             </div>
           ))}
         </article>

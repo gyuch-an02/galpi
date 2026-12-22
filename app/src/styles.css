@@ -7046,3 +7046,45 @@ html.phone body {
     padding-right: 6px;
   }
 }
+
+/* a paragraph's translation, folded into a small mark at its end */
+.ko-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  margin: -10px -8px -10px -6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink3);
+  vertical-align: middle;
+}
+.ko-btn[aria-expanded="true"] {
+  color: var(--accent-ink);
+}
+.ko-under {
+  margin: -0.35em 0 1.25em;
+  font-size: 0.9em;
+  line-height: 1.7;
+  color: var(--ink2);
+  word-break: keep-all;
+}
+.big-obj + .ko-under {
+  margin-top: -0.7em;
+  font-size: 0.82em;
+}
+.ko-wait {
+  color: var(--ink3);
+}
+.ko-fail {
+  color: var(--warn);
+}
+.big .dtool .tog[aria-label] {
+  padding: 0 9px;
+}
+@media (max-width: 400px) {
+  .big-share {
+    display: none;
+  }
+}

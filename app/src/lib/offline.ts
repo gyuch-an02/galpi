@@ -93,7 +93,7 @@ export async function keptSize(): Promise<number> {
 }
 
 export async function forgetKept(): Promise<void> {
-  for (const k of (await kv.keys()).map(String)) if (/^(pdf|paper|objs):/.test(k)) await kv.del(k);
+  for (const k of (await kv.keys()).map(String)) if (/^(pdf|paper|objs|tr):/.test(k)) await kv.del(k);
 }
 
 // ---- reading places made while the PC was away -----------------------------------------------
