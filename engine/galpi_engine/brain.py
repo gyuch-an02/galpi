@@ -440,7 +440,7 @@ class FakeBrain:
                 "read": "예시 설명: 식의 각 부분이 하는 일과 왜 이런 꼴인지가 여기에 나와요." + "".join(f" [{i}]" for i in sid),
                 "role": "예시 설명: 논문에서 이 식을 어디에 쓰는지가 여기에 나와요.",
             }
-        if '"finding"' in json.dumps(schema):
+        if '"finding"' in json.dumps(schema) and "stories" not in schema.get("properties", {}):
             await asyncio.sleep(0.9)
             return {
                 "what": f"예시 모드예요. Claude에 연결하면 {'이 표가' if 'Table' in prompt[:40] else '이 그림이'} 무엇을 비교하는지 여기에 나와요. (그림 {len(images or [])}장을 받았어요.)",
@@ -451,6 +451,23 @@ class FakeBrain:
         ids = re.findall(r"^\[(s\d{4})\] ", prompt, re.M)
         heads = re.findall(r"^\- (s\d{4}) ", prompt, re.M)
         keys = list((schema.get("properties") or {}).keys())
+        if keys == ["stories"]:
+            pids = re.findall(r"^(P\d+)\. ", prompt, re.M)
+            covers = ["(예시) 다들 큰 모델이 답이라고 했는데, 정말 그럴까요?", "(예시) 절반만 배웠는데 더 잘 맞혔어요", "(예시) 아무도 의심하지 않던 가정을 뒤집었어요"]
+            return {
+                "stories": [
+                    {
+                        "id": c,
+                        "cover": covers[n % 3],
+                        "problem": {"head": "작은 팀은 비교조차 못 했어요", "text": "(예시) 지금까지의 증거는 대부분 자원이 넉넉한 환경에서 나왔어요. 작은 데이터에서는 어떤지 알 수 없었죠."},
+                        "approach": {"head": "같은 조건에서 나란히 세웠어요", "text": "(예시) 세 구조를 같은 데이터와 같은 크기로 학습시켜 차이만 남겼어요."},
+                        "finding": {"head": "차이는 생각보다 작았어요", "text": "(예시) 실제 결과가 한두 문장으로 여기에 나와요. Claude에 연결하면 초록의 숫자도 함께 보여 줘요."},
+                        "approach_figure": 0,
+                        "finding_figure": 1,
+                    }
+                    for n, c in enumerate(pids)
+                ]
+            }
         if keys == ["story", "next"]:
             return {"story": "예시 모드의 지난 이야기예요. Claude에 연결하면 지난번까지 읽은 내용이 두세 문장으로 여기에 나와요.", "next": "이제부터는 다음 내용이 이어져요."}
         if keys == ["cards", "predict"]:

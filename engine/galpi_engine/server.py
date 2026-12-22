@@ -216,6 +216,7 @@ def make_app(service, token: str | None = None, remote=None) -> web.Application:
 
     async def feed(_):
         service.feed.maybe_start()
+        service.feed.maybe_tell()
         return web.json_response(service.feed.view())
 
     async def feed_build(request):

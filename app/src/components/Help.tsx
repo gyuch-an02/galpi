@@ -170,6 +170,9 @@ export function HelpDialog(props: { onClose: () => void; onTour: (t: TourName) =
           <p>
             라이브러리와 관심 키워드를 보고 매일 새 논문 10편을 골라요. 반응하지 않은 논문은 일주일 동안 남아 있다가 사라지고, 나중에 볼 논문은 직접 빼기 전까지 남아요. 관심 없음을 누를수록 비슷한 논문이 덜 나와요.
           </p>
+          <p>
+            폰에서는 논문마다 카드 다섯 장으로 보여요. 옆으로 넘기거나 오른쪽을 누르면 다음 장, 위로 넘기면 다음 논문이에요. 카드 글은 Claude가 초록과 그림 설명만 보고 써요.
+          </p>
         </section>
 
         <section className="help-sec">

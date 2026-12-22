@@ -249,6 +249,31 @@ CANDIDATES
 {candidates}"""
 
 
+STORY_TASK = """Turn each paper below into a short run of story cards that a busy graduate researcher swipes through on a phone. The first card has to make them want the next one, and the later cards have to pay that off.
+
+For each paper write, in spoken Korean 해요체:
+- cover: the line on the cover, alone in large type, at most 38 characters. Open a gap the reader wants closed: a surprising turn, a contradiction, a question everyone in the field has wondered about, or a bold result put plainly. Make it about this paper only; a line that would fit another paper is wrong. For example, for LoRA: "거대한 모델을 새로 가르치는데, 정작 모델은 건드리지 않았다고요?"
+- problem: what was not working or not known before, and why it hurt.
+- approach: the one idea that makes this work, as you would tell a colleague. An everyday comparison is welcome if it is exact.
+- finding: what came out. It must answer the cover. Give the most telling number if the abstract has one.
+Each of problem, approach and finding has:
+  - head: one large line, at most 26 characters, that already says the point (not a label such as "방법" or "연구 배경").
+  - text: one or two sentences, at most 95 characters, adding what the head leaves out.
+- approach_figure, finding_figure: the number of the listed figure that best shows that card, judged by its caption, or -1 if none does. Never use one figure twice.
+
+Rules:
+- Use only what the title, abstract and captions say. Never invent a number, a cause or a claim of being first. Keep the authors' own hedging: "보였어요" is not "증명했어요", and an association is not a cause.
+- If the abstract does not support a card, return empty strings for its head and text. An honest shorter story is better than padding.
+- A review or survey has no single finding: say what picture it draws.
+- No hype words (혁명적, 충격, 놀라운), no emoji, no exclamation marks in a row. Curiosity comes from the content.
+- Vary the covers: at most a third of them may be questions, and no two may share a sentence pattern.
+- Keep gene, model and method names as they are.
+Return every paper once, by its id.
+
+PAPERS
+{papers}"""
+
+
 QUIZ_TASK = """Write one multiple-choice question that checks whether a reader understood the section "{title}" below.
 Ask about its central point (what was done, found, or why), not a trivial detail, a number to memorise, or wording.
 Write in plain Korean: the question, four options of similar length with exactly one correct, and a two-sentence explanation of the right answer.

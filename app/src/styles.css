@@ -6318,3 +6318,358 @@ html.phone body {
 .tb-pick.none {
   grid-template-columns: minmax(0, 1fr);
 }
+
+/* ---- the phone's feed: story cards that fill the screen ---- */
+.deck-main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lib-chips.deck-chips {
+  flex: none;
+  margin: 0;
+  padding: 2px 16px 10px;
+}
+.deck {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.deck::-webkit-scrollbar,
+.story-track::-webkit-scrollbar {
+  display: none;
+}
+.story,
+.deck-end {
+  position: relative;
+  height: 100%;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  flex-direction: column;
+}
+.story {
+  padding: 0 12px 10px;
+}
+.ink-0 {
+  --deck: #174f3d;
+}
+.ink-1 {
+  --deck: #203f7a;
+}
+.ink-2 {
+  --deck: #6d2742;
+}
+.ink-3 {
+  --deck: #7a3d16;
+}
+.ink-4 {
+  --deck: #463174;
+}
+.story-track {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  border-radius: 22px;
+  background: var(--card);
+}
+.story-card {
+  flex: 0 0 100%;
+  min-width: 0;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 44px 24px 30px;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--card);
+}
+.story-card.inked {
+  background: var(--deck);
+  color: #fff;
+}
+.story-bars {
+  position: absolute;
+  z-index: 2;
+  top: 14px;
+  left: 32px;
+  right: 32px;
+  display: flex;
+  gap: 5px;
+  pointer-events: none;
+}
+.story-bars span {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ink);
+  opacity: 0.16;
+  transition: opacity var(--dur-state) var(--ease-out);
+}
+.story-bars span.on {
+  opacity: 0.75;
+}
+.story-bars.on-ink span {
+  background: #fff;
+  opacity: 0.3;
+}
+.story-bars.on-ink span.on {
+  opacity: 1;
+}
+.story-topic {
+  margin: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.story-cover {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  font-size: clamp(38px, 11.4vw, 52px);
+  line-height: 1.26;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.story-cover.mid {
+  font-size: clamp(32px, 9.2vw, 42px);
+}
+.story-cover.long {
+  font-size: 25px;
+  line-height: 1.45;
+  letter-spacing: -0.02em;
+}
+.story-paper h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  line-height: 23px;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.story-paper p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 21px;
+}
+.story-paper .until {
+  display: block;
+  font-weight: 650;
+}
+.story-head {
+  margin: 0;
+  font-size: clamp(27px, 7.8vw, 34px);
+  line-height: 1.32;
+  font-weight: 780;
+  letter-spacing: -0.03em;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.story-text {
+  margin: 14px 0 0;
+  font-size: 18px;
+  line-height: 29px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+/* figures are drawn on white paper; they keep it in the dark too */
+.story-fig {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  margin: 0 -8px 22px;
+  padding: 10px;
+  border: 0;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--card-edge);
+}
+.story-fig img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.story-fig button {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1c2a23;
+}
+.story-card.because {
+  justify-content: flex-start;
+  padding-top: 64px;
+  overflow-y: auto;
+}
+.story-card.because .story-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 24px;
+}
+.story-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 22px;
+}
+.story-links button {
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--fill2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+}
+.story-abstract {
+  margin: 18px 0 0;
+  font-size: 16px;
+  line-height: 26px;
+}
+.story-note {
+  margin: 8px 6px 0;
+  font-size: 15px;
+  line-height: 22px;
+}
+.story-actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.story-actions button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 50px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.story-actions .main {
+  flex: 1;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.story-actions button:disabled {
+  opacity: 0.6;
+}
+.deck-end {
+  justify-content: center;
+  align-items: flex-start;
+  padding: 0 32px;
+}
+.deck-end .primary {
+  margin: 22px 0 28px;
+  height: 48px;
+}
+.deck-toast {
+  position: absolute;
+  z-index: 5;
+  left: 16px;
+  right: 16px;
+  bottom: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 8px 12px 18px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--card);
+  font-size: 15px;
+  line-height: 22px;
+}
+.deck-toast button {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* the PC's feed opens each paper with the same line */
+.feed-card .cover-line {
+  margin: 12px 0 4px;
+  font-size: 21px;
+  line-height: 30px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  word-break: keep-all;
+}
+/* a card with words alone sets them larger, in the middle */
+.story-card:not(.cover):not(.with-fig):not(.because) {
+  justify-content: center;
+}
+.story-card:not(.cover):not(.with-fig):not(.because) .story-head {
+  font-size: clamp(32px, 9.4vw, 42px);
+}
+.story-card:not(.cover):not(.with-fig):not(.because) .story-text {
+  margin-top: 20px;
+  font-size: 19px;
+  line-height: 31px;
+}
+@media (max-width: 385px) {
+  .story-actions {
+    gap: 6px;
+  }
+  .story-actions button {
+    padding: 0 10px;
+  }
+  .story-actions .main .icon,
+  .story-actions .main svg {
+    display: none;
+  }
+}
+@media (max-height: 700px) {
+  .story-cover,
+  .story-cover.mid {
+    font-size: 31px;
+  }
+  .story-paper h2 {
+    -webkit-line-clamp: 2;
+  }
+}

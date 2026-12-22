@@ -197,6 +197,13 @@ export interface FeedItem extends ScholarPaper {
   state: "new" | "later" | "dismissed" | "added" | "expired";
   librarySha?: string;
   figures?: FigureInfo[];
+  /** the paper told in a few cards; null when its abstract gives no story */
+  story?: FeedStory | null;
+}
+
+export interface FeedStory {
+  cover: string;
+  cards: { kind: "problem" | "approach" | "finding"; head: string; text: string; figure?: number }[];
 }
 
 /** A figure saved for a feed paper. */
@@ -217,6 +224,8 @@ export interface FeedView {
   status: { state: "idle" | "building" | "error"; step: string; progress: number; error: string | null; added?: number };
   builtToday: boolean;
   canBuild: boolean;
+  /** story cards are being written */
+  telling?: boolean;
 }
 
 export interface ReadEvents {

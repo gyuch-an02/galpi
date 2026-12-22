@@ -54,6 +54,62 @@ FEED_SCHEMA = {
 }
 
 
+_CARD = {
+    "type": "object",
+    "properties": {"head": {"type": "string"}, "text": {"type": "string"}},
+    "required": ["head", "text"],
+}
+STORY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "stories": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "cover": {"type": "string"},
+                    "problem": _CARD,
+                    "approach": _CARD,
+                    "finding": _CARD,
+                    "approach_figure": {"type": "integer"},
+                    "finding_figure": {"type": "integer"},
+                },
+                "required": ["id", "cover", "problem", "approach", "finding", "approach_figure", "finding_figure"],
+            },
+        }
+    },
+    "required": ["stories"],
+}
+# too short an abstract gives nothing to tell; the feed then shows the plain summary
+STORY_MIN_ABSTRACT = 250
+
+
+def clean_story(raw: dict, n_figures: int) -> dict | None:
+    """The cards that have something to say, in order; None when there is no cover or no story."""
+
+    def line(x) -> str:
+        return " ".join(str(x or "").split())
+
+    cover = line(raw.get("cover"))
+    cards, used = [], set()
+    for kind in ("problem", "approach", "finding"):
+        c = raw.get(kind) or {}
+        head, text = line(c.get("head")), line(c.get("text"))
+        if not head:
+            continue
+        card = {"kind": kind, "head": head, "text": text}
+        fig = raw.get(f"{kind}_figure")
+        if isinstance(fig, int) and 0 <= fig < n_figures and fig not in used:
+            used.add(fig)
+            card["figure"] = fig
+        cards.append(card)
+    # a cover asks something; without the finding it would go unanswered
+    if not cover or not any(c["kind"] == "finding" for c in cards):
+        return None
+    return {"cover": cover, "cards": cards}
+
+
 def today() -> dt.date:
     return dt.date.today()
 
@@ -81,6 +137,8 @@ class Feed:
         self.s = service
         self.status = {"state": "idle", "step": "", "progress": 0.0, "error": None}
         self._task: asyncio.Task | None = None
+        self._tell_task: asyncio.Task | None = None
+        self._tell_after = 0.0
 
     @property
     def store(self):
@@ -117,7 +175,56 @@ class Feed:
             "status": self.status,
             "builtToday": self.store.setting("feed_built_day") == t.isoformat(),
             "canBuild": self._can_build(),
+            "telling": bool(self._tell_task and not self._tell_task.done()),
         }
+
+    # ---- the story cards ------------------------------------------------------------------------
+    def _untold(self) -> list[dict]:
+        return [
+            r for r in self.store.feed_rows(("new", "later"))
+            if "story" not in r and len(r.get("abstract") or "") >= STORY_MIN_ABSTRACT
+        ]
+
+    def maybe_tell(self) -> bool:
+        """Write story cards, in the background, for the papers in the feed that have none yet."""
+        if (self._tell_task and not self._tell_task.done()) or time.time() < self._tell_after:
+            return False
+        if self._task and not self._task.done():
+            return False  # today's papers are still being picked; they are told together afterwards
+        if not self._untold():
+            return False
+        self._tell_task = asyncio.get_running_loop().create_task(self._tell())
+        return True
+
+    async def _tell(self):
+        try:
+            status = await asyncio.get_running_loop().run_in_executor(None, self.s.brain.status)
+            if not status.get("loggedIn"):
+                self._tell_after = time.time() + 60
+                return
+            while todo := self._untold()[:PER_DAY]:
+                await self.tell(todo)
+        except Exception as e:  # noqa: BLE001  the feed reads fine without the cards
+            log.warning("feed: no story cards (%s)", e)
+            self._tell_after = time.time() + 15 * 60
+
+    async def tell(self, rows: list[dict]):
+        figs: dict[str, list] = {}
+        for r in rows:  # the captions say which figure goes with which card
+            try:
+                figs[r["paperId"]] = await asyncio.wait_for(self.s.feed_figures(r["paperId"]), 45)
+            except Exception:  # noqa: BLE001
+                figs[r["paperId"]] = []
+        ids = {f"P{i + 1}": r for i, r in enumerate(rows)}
+        blocks = []
+        for k, r in ids.items():
+            caps = "\n".join(f"    figure {i}: {' '.join((f.get('caption') or '(no caption)').split())[:220]}" for i, f in enumerate(figs[r["paperId"]]))
+            blocks.append(f"{k}. {r['title']}\n    abstract: {' '.join(r['abstract'].split())[:3000]}\n{caps or '    (no figures)'}")
+        out = await self.s.brain.json(prompts.FEED_SYSTEM, prompts.STORY_TASK.format(papers="\n\n".join(blocks)), STORY_SCHEMA, "sonnet")
+        told = {str(x.get("id", "")).strip(): x for x in out.get("stories") or []}
+        for k, r in ids.items():
+            # None is kept too, so a paper that gives no story is not asked about again
+            self.store.feed_patch(r["paperId"], {"story": clean_story(told.get(k) or {}, len(figs[r["paperId"]]))})
 
     def _can_build(self) -> bool:
         return bool(self.keywords()) or any(r["title"] for r in self.store.s2_rows())

@@ -8,13 +8,14 @@ import type { FeedItem, FeedView, FigureInfo } from "../types";
 import { GMark, Icon, KeyHints } from "../ui";
 import { FigureStrip, FigureViewer } from "./Figures";
 import { S2Credit } from "./S2Credit";
+import { StoryDeck } from "./Stories";
 import { EASE_OUT, reducedMotion } from "../lib/motion";
 
 type Pane = "today" | "later";
 
 const KEEP_DAYS = 7;
 
-function authorsOf(p: FeedItem): string {
+export function authorsOf(p: FeedItem): string {
   const names = p.authors.map((a) => a.split(" ").pop() || a);
   const total = names.length + p.moreAuthors;
   if (!total) return "";
@@ -31,7 +32,7 @@ function longDate(iso: string | null, year: number | null): string {
   return year ? `${year}년` : "";
 }
 
-function dayLabel(day: string, today: string): { title: string; note: string } {
+export function dayLabel(day: string, today: string): { title: string; note: string } {
   const a = new Date(day + "T00:00:00").getTime();
   const b = new Date(today + "T00:00:00").getTime();
   const age = Math.round((b - a) / 86400000);
@@ -42,7 +43,7 @@ function dayLabel(day: string, today: string): { title: string; note: string } {
   return { title, note };
 }
 
-type FigSrc = ((pid: string, file: string) => string) | null;
+export type FigSrc = ((pid: string, file: string) => string) | null;
 
 function FeedCard(props: {
   item: FeedItem;
@@ -114,6 +115,7 @@ function FeedCard(props: {
       </div>
       <h2>{p.title}</h2>
       {authorsOf(p) && <p className="authors">{authorsOf(p)}</p>}
+      {p.story && <p className="cover-line">{p.story.cover}</p>}
       {p.hook && <p className="hook">{p.hook}</p>}
       {p.reason && (
         <p className="reason">
@@ -170,6 +172,26 @@ function FeedCard(props: {
   );
 }
 
+/** What just happened to a paper, for five seconds, with a way back. */
+function DeckToast(props: { text: string; onUndo?: () => void; onGone: () => void }) {
+  const gone = useRef(props.onGone);
+  gone.current = props.onGone;
+  useEffect(() => {
+    const t = window.setTimeout(() => gone.current(), 5000);
+    return () => window.clearTimeout(t);
+  }, []);
+  return (
+    <div className="deck-toast" role="status">
+      <span>{props.text}</span>
+      {props.onUndo && (
+        <button type="button" onClick={props.onUndo}>
+          되돌리기
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string; path?: string }) => void; onCount: (n: number) => void }) {
   const [view, setView] = useState<FeedView | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -194,6 +216,7 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
       onCount(v.items.filter((i) => i.state === "new").length);
       window.clearTimeout(timer.current);
       if (v.status.state === "building") timer.current = window.setTimeout(load, 1500);
+      else if (v.telling) timer.current = window.setTimeout(load, 4000);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -359,6 +382,61 @@ export function Feed(props: { footer: ReactNode; onOpenPaper: (p: { sha: string;
   }
   const building = view?.status.state === "building";
   const newCount = view?.items.filter((i) => i.state === "new").length ?? 0;
+
+  // on the phone the feed is a deck of story cards that fills the screen
+  if (isPhone() && view && items.some((i) => i.state !== "dismissed")) {
+    return (
+      <>
+        <main className="deck-main" aria-label="피드">
+          <nav className="lib-chips deck-chips" aria-label="피드">
+            <button type="button" aria-pressed={pane === "today"} onClick={() => setPane("today")}>
+              오늘의 논문{newCount ? <span className="n">{newCount}</span> : null}
+            </button>
+            <button type="button" aria-pressed={pane === "later"} onClick={() => setPane("later")}>
+              나중에 볼 논문{view.later.length ? <span className="n">{view.later.length}</span> : null}
+            </button>
+          </nav>
+          <StoryDeck
+            key={pane}
+            items={items.filter((i) => i.state !== "dismissed")}
+            pane={pane}
+            today={view.today}
+            busy={busy}
+            notes={notes}
+            figSrc={figSrc}
+            building={building ? view.status.step || "오늘의 논문을 고르는 중이에요" : null}
+            error={error ?? (view.status.state === "error" ? view.status.error : null)}
+            canRebuild={pane === "today" && view.canBuild}
+            onRebuild={rebuild}
+            onAct={async (it, action) => {
+              await act(it, action);
+              // the next paper slides into its place, so say what happened and how to take it back
+              if (action === "dismiss") setMessage({ text: pane === "later" ? "목록에서 뺐어요." : "비슷한 논문은 덜 보여 드릴게요.", undo: it });
+              if (action === "later") setMessage({ text: "나중에 볼 논문에 넣었어요.", undo: it });
+            }}
+            onOpen={(it) => {
+              const sha = it.librarySha || notes[`sha:${it.paperId}`];
+              if (sha) props.onOpenPaper({ sha });
+            }}
+            onFigure={(it, figs, i, from) => openViewer({ item: it, figs, i }, from)}
+          />
+          {message && (
+            <DeckToast key={message.undo?.paperId ?? message.text} text={message.text} onGone={() => setMessage(null)} onUndo={
+              message.undo
+                ? () => {
+                    act(message.undo!, "undo");
+                    setMessage(null);
+                  }
+                : undefined
+            } />
+          )}
+        </main>
+        {viewer && figSrc && (
+          <FigureViewer figs={viewer.figs} start={viewer.i} title={viewer.item.title} src={(f) => figSrc(viewer.item.paperId, f.file)} onClose={() => setViewer(null)} />
+        )}
+      </>
+    );
+  }
 
   return (
     <>
