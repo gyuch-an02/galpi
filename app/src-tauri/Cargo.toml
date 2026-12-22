@@ -1,6 +1,6 @@
 [package]
 name = "galpi"
-version = "0.1.26"
+version = "0.1.27"
 description = "Galpi: read papers with focus"
 authors = ["Gyuchan An"]
 edition = "2021"
