@@ -6,6 +6,7 @@ import { buildIndex } from "./paper";
 import type { Analysis, Facet, FinishState, GuideData, Message, OpenedPaper, ReadEvents, Scope, Session } from "./types";
 import { Sidebar } from "./components/Sidebar";
 import { Desk, type CiteMark } from "./components/Desk";
+import { BigText } from "./components/BigText";
 import { Assistant, type AskScope } from "./components/Assistant";
 import { Resizer, useDismiss } from "./ui";
 import { QuizDialog, SessionBar } from "./components/Session";
@@ -94,6 +95,16 @@ export function PaperView(props: {
   const showSide = narrow ? drawer : sidebarOpen;
   const [hoverCite, setHoverCite] = useState<CiteMark | null>(null);
   const [jump, setJump] = useState<{ id: string; n: number; read: boolean } | null>(null);
+  // the phone can read the words in one large column instead of the pages; the choice is kept
+  const [big, setBig] = useState<boolean>(() => phone && loadPref<boolean>("galpi:bigtext", false));
+  const [entry, setEntry] = useState<string | null>(opened.reading);
+  const showBig = (on: boolean, sid: string | null) => {
+    setEntry(sid ?? readingRef.current);
+    // an old jump must not be made again by the view that comes up
+    setJump(null);
+    setBig(on);
+    localStorage.setItem("galpi:bigtext", JSON.stringify(on));
+  };
   const [pickMode, setPickMode] = useState(false);
   const [scope, setScope] = useState<AskScope>({ kind: "auto" });
   const [tab, setTab] = useState<"요약" | "대화">(opened.messages.length ? "대화" : "요약");
@@ -297,6 +308,13 @@ export function PaperView(props: {
     />
   ) : null;
 
+  const deskOverlay = (
+    <>
+      {overlay}
+      <Recap sha={sha} idx={idx} sid={opened.reading} lastRead={opened.lastRead} ready={loggedIn} />
+    </>
+  );
+
   // cited sentences marked on the page while the pointer is on a citation, or while picking sentences
   const cites: CiteMark[] = hoverCite ? [hoverCite] : scope.kind === "sentences" && pickMode ? scope.ids.map((id, i) => ({ id, n: i + 1 })) : [];
 
@@ -358,13 +376,36 @@ export function PaperView(props: {
           onCommit={commitSide}
         />
       )}
+      {big ? (
+        <BigText
+          sha={sha}
+          idx={idx}
+          analysis={analysis}
+          facetsOn={facetsOn}
+          readingSid={readingSid}
+          initialSid={entry}
+          onReading={onReading}
+          cites={cites}
+          jump={jump}
+          pickMode={pickMode}
+          onPickSentence={onPickSentence}
+          onAsk={onAsk}
+          sidebarOpen={showSide}
+          onToggleSidebar={() => setDrawer((v) => !v)}
+          overlay={deskOverlay}
+          guide={guide}
+          onBack={props.onBack}
+          onAssistant={() => setSheet(true)}
+          onPages={(sid) => showBig(false, sid)}
+        />
+      ) : (
       <Desk
         sha={sha}
         idx={idx}
         analysis={analysis}
         facetsOn={facetsOn}
         readingSid={readingSid}
-        initialSid={opened.reading}
+        initialSid={entry}
         currentSection={currentSection}
         onReading={onReading}
         cites={cites}
@@ -379,16 +420,13 @@ export function PaperView(props: {
         sidebarOpen={showSide}
         onToggleSidebar={() => (narrow ? setDrawer((v) => !v) : setSidebarOpen((v) => !v))}
         onOpenPaper={props.onOpenPaper}
-        overlay={
-          <>
-            {overlay}
-            <Recap sha={sha} idx={idx} sid={opened.reading} lastRead={opened.lastRead} ready={loggedIn} />
-          </>
-        }
+        overlay={deskOverlay}
         guide={guide}
         onBack={props.onBack}
+        onBigText={phone ? () => showBig(true, readingRef.current) : undefined}
         onAssistant={phone ? () => setSheet(true) : undefined}
       />
+      )}
       {!phone && <Resizer
         label="도우미 패널 폭"
         host={() => bodyRef.current}

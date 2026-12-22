@@ -50,7 +50,7 @@ type Line = [number, number, number, number, number];
 
 /** Paragraphs from the page layout alone: a new one starts on a fresh line after a short last line,
  *  an indent or a wider gap. */
-function paragraphs(sentences: Sentence[]): Map<string, number> {
+export function paragraphs(sentences: Sentence[]): Map<string, number> {
   // the body lines of each page, to find the edges of the column a line sits in
   const lines = new Map<number, Line[]>();
   for (const s of sentences) {

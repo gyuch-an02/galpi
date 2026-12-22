@@ -306,3 +306,57 @@ def locate(pdf_path: str) -> dict:
         return {"tables": tables[:MAX_PER_KIND], "equations": equations[:MAX_PER_KIND]}
     finally:
         doc.close()
+
+
+def pieces(pdf_path: str, equations: list[dict], areas: list[dict], sentences) -> dict[str, list]:
+    """Sentences that run into a numbered equation, a table or a figure, cut into their own words and
+    the equations between them (what is written inside a table or figure is left to its picture):
+    {sentence id: [["text", "We compute ..."], ["eq", "1"], ["text", "The two ..."]]}."""
+    by_page: dict[int, list[dict]] = {}
+    for e in equations:
+        by_page.setdefault(e["page"], []).append(e)
+    out: dict[str, list] = {}
+    boxes: dict[int, list[pymupdf.Rect]] = {}
+    for a in areas:
+        boxes.setdefault(a["page"], []).append(pymupdf.Rect(a["rect"]))
+    if not by_page and not boxes:
+        return out
+    doc = pymupdf.open(pdf_path)
+    words: dict[int, list] = {}
+    try:
+        for s in sentences:
+            if s.kind != "body":
+                continue
+            parts: list[list[str]] = []
+            found = cut = False
+            for page, x0, y0, x1, y1 in s.rects:
+                box = pymupdf.Rect(x0, y0, x1, y1)
+                eq = next((e for e in by_page.get(page, []) if _middle_in(box, pymupdf.Rect(e["rect"]))), None)
+                if eq:
+                    found = True
+                    if ["eq", eq["n"]] not in parts:
+                        parts.append(["eq", eq["n"]])
+                    continue
+                if any(_middle_in(box, a) for a in boxes.get(page, [])):
+                    cut = True
+                    continue
+                if page not in words:
+                    words[page] = doc[page].get_text("words", sort=False)
+                text = " ".join(w[4] for w in words[page] if _middle_in(pymupdf.Rect(w[:4]), box))
+                if not text:
+                    continue
+                if parts and parts[-1][0] == "text":
+                    parts[-1][1] += " " + text
+                else:
+                    parts.append(["text", text])
+            # a stray label beside a table is not a sentence
+            if found or (cut and any(len(set(re.findall(r"[A-Za-z]{2,}", t))) > 2 for k, t in parts if k == "text")):
+                out[s.id] = parts
+    finally:
+        doc.close()
+    return out
+
+
+def _middle_in(r: pymupdf.Rect, box: pymupdf.Rect) -> bool:
+    x, y = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+    return box.x0 <= x <= box.x1 and box.y0 <= y <= box.y1

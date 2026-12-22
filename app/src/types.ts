@@ -317,7 +317,7 @@ export type WholeTranslation = {
 export type FigureBox = { n: string; page: number; rect: [number, number, number, number]; caption: string };
 export type EquationBox = { n: string; page: number; rect: [number, number, number, number] };
 /** the figures, tables and numbered equations of the open paper, each with a G that explains it */
-export type PaperObjects = { figures: FigureBox[]; tables: FigureBox[]; equations: EquationBox[] };
+export type PaperObjects = { figures: FigureBox[]; tables: FigureBox[]; equations: EquationBox[]; /** sentences holding an equation, cut into words and equations */ math?: Record<string, ["text" | "eq", string][]> };
 export type ObjectKind = "figure" | "table" | "equation";
 export type EquationExplain = {
   n: string;

@@ -551,6 +551,10 @@ def test_tables_and_equations_are_found_and_explained(service, tmp_path):
     sha = service.add_papers([str(pdf)])["added"][0]
     got = asyncio.run(service.paper_figures(sha))
     assert [x["n"] for x in got["tables"]] == ["1"] and [x["n"] for x in got["equations"]] == ["1"]
+    # the sentence around it is cut into words and the equation, without the equation's own letters
+    assert any(["eq", "1"] in parts for parts in got["math"].values())
+    for parts in got["math"].values():
+        assert not any("W x + b" in v or "Baseline" in v for _, v in parts), parts
     tab = asyncio.run(service.explain_table(sha, "1"))
     assert tab["what"] and tab["finding"] and isinstance(tab["mentions"], list)
     eq = asyncio.run(service.explain_equation(sha, "1"))

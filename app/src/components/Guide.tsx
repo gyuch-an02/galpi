@@ -59,6 +59,52 @@ export function useGuess(sha: string): [number | null, (n: number) => void] {
 
 export const GUIDE_W = 372;
 
+/** What the companion says at a stop, without the card around it. */
+export function GuideSay(props: {
+  stop: GuideStop;
+  guess: number | null;
+  onGuess: (n: number) => void;
+  asked: number;
+  onAsk?: () => void;
+  cite: Omit<CiteHandlers, "numbers">;
+}) {
+  const { stop } = props;
+  const cite = { ...props.cite, numbers: new Map<string, number>() };
+  const p = stop.predict;
+  return (
+    <div className="guide-say" aria-live="polite">
+      {stop.reveal && (
+        <p>
+          아까 "{stop.reveal.guess}" 쪽으로 예상하셨죠? <strong>{stop.reveal.right ? "맞았어요!" : "결과는 달랐어요."}</strong> {stop.reveal.text}
+        </p>
+      )}
+      {stop.text && (
+        <p>
+          <Cited text={stop.text} cite={cite} />
+        </p>
+      )}
+      {p && (
+        <>
+          <p>{p.question}</p>
+          <div className="guide-options" role="radiogroup" aria-label="예상 고르기">
+            {p.options.map((o, i) => (
+              <button key={i} type="button" role="radio" aria-checked={props.guess === i} onClick={() => props.onGuess(i)}>
+                {o}
+              </button>
+            ))}
+          </div>
+          {props.guess !== null && <p>기억해 둘게요. 그 결과가 나오는 곳에서 맞았는지 알려 드릴게요.</p>}
+        </>
+      )}
+      {props.onAsk && stop.text && (
+        <button type="button" className="inline-link guide-ask" onClick={props.onAsk}>
+          {props.asked ? `물은 것 ${props.asked}개 보기` : "더 물어보기"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** One card. It rests on its sentence and rises over the lines already read, so nothing ahead is covered. */
 export function GuideCard(props: {
   stop: GuideStop;
@@ -74,10 +120,7 @@ export function GuideCard(props: {
   onFold: () => void;
   cite: Omit<CiteHandlers, "numbers">;
 }) {
-  const { stop } = props;
   const [textSize] = usePopText();
-  const cite = { ...props.cite, numbers: new Map<string, number>() };
-  const p = stop.predict;
   return (
     <aside
       className="guide-card"
@@ -88,36 +131,7 @@ export function GuideCard(props: {
       <span className="guide-face" aria-hidden="true">
         <GMark size={24} />
       </span>
-      <div className="guide-say" aria-live="polite">
-        {stop.reveal && (
-          <p>
-            아까 "{stop.reveal.guess}" 쪽으로 예상하셨죠? <strong>{stop.reveal.right ? "맞았어요!" : "결과는 달랐어요."}</strong> {stop.reveal.text}
-          </p>
-        )}
-        {stop.text && (
-          <p>
-            <Cited text={stop.text} cite={cite} />
-          </p>
-        )}
-        {p && (
-          <>
-            <p>{p.question}</p>
-            <div className="guide-options" role="radiogroup" aria-label="예상 고르기">
-              {p.options.map((o, i) => (
-                <button key={i} type="button" role="radio" aria-checked={props.guess === i} onClick={() => props.onGuess(i)}>
-                  {o}
-                </button>
-              ))}
-            </div>
-            {props.guess !== null && <p>기억해 둘게요. 그 결과가 나오는 곳에서 맞았는지 알려 드릴게요.</p>}
-          </>
-        )}
-        {props.onAsk && stop.text && (
-          <button type="button" className="inline-link guide-ask" onClick={props.onAsk}>
-            {props.asked ? `물은 것 ${props.asked}개 보기` : "더 물어보기"}
-          </button>
-        )}
-      </div>
+      <GuideSay {...props} />
       <IconButton icon="subtract" label="안내 접기" size="sm" onClick={props.onFold} />
     </aside>
   );

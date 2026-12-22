@@ -68,3 +68,32 @@ export function boxesOnPage(rects: Rect[], pageIndex: number, scale: number, pad
 /** The scale that fits a page of this width (in points) into the available CSS width. */
 export const fitWidth = (pageWidthPt: number, availablePx: number, max = 2.5) =>
   Math.min(max, Math.max(0.5, availablePx / pageWidthPt));
+
+/** Draw one part of a page, `width` CSS pixels wide, with some boxes of it painted out. */
+export async function renderCrop(
+  doc: PDFDocumentProxy,
+  pageIndex: number,
+  box: [number, number, number, number],
+  hide: [number, number, number, number][],
+  canvas: HTMLCanvasElement,
+  width: number,
+): Promise<RenderTask> {
+  const page = await doc.getPage(pageIndex + 1);
+  const dpr = Math.min(3, window.devicePixelRatio || 1);
+  const scale = (width * dpr) / (box[2] - box[0]);
+  const viewport = page.getViewport({ scale, offsetX: -box[0] * scale, offsetY: -box[1] * scale });
+  canvas.width = Math.round((box[2] - box[0]) * scale);
+  canvas.height = Math.round((box[3] - box[1]) * scale);
+  const task = page.render({ canvas, viewport });
+  task.promise.then(
+    () => {
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.fillStyle = "#fff";
+      for (const h of hide) ctx.fillRect((h[0] - box[0]) * scale, (h[1] - box[1]) * scale, (h[2] - h[0]) * scale, (h[3] - h[1]) * scale);
+    },
+    () => {},
+  );
+  return task;
+}

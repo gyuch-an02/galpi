@@ -2,26 +2,27 @@
 // cited sentences, terms, the picked sentence with its toolbar and card, translations, focus veil).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, isPhone } from "../engine";
-import { pdfBytes } from "../lib/offline";
+import { paperObjects, pdfBytes } from "../lib/offline";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
-import type { Analysis, CitationMarker, Facet, GuideData, Note, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
+import type { Analysis, CitationMarker, Facet, GuideData, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
 import { GMark, Icon, IconButton, Menu, PAPER_REF_SCALE, PopTextButton, paperPopStyle, useDismiss, useFloating, usePopText } from "../ui";
 import { Cited, type CiteHandlers } from "./Cited";
+import { NoteBody } from "./NoteBody";
 import { RefPop } from "./RefPop";
 import { FigPop, OBJECT_NAME } from "./FigPop";
 import { GUIDE_W, GuideCard, GuideChip, StoryMap, guideStops, useGuess, type GuideStop } from "./Guide";
 import { useGuidePrefs } from "../lib/guideprefs";
+import { useNotes } from "../lib/usenotes";
 import { reducedMotion } from "../lib/motion";
+import { useHideBar } from "../lib/hidebar";
 
 export interface CiteMark {
   id: string;
   n: number;
 }
 
-const NOTE_NAME = { explain: "풀어 쓰기", translate: "번역", guide: "읽기 안내" };
-
-const sameIds = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+export const NOTE_NAME = { explain: "풀어 쓰기", translate: "번역", guide: "읽기 안내" };
 
 type TrPanel = {
   title: string;
@@ -33,8 +34,9 @@ type TrPanel = {
 };
 
 const GAP = 28;
-const PAD_TOP = 72;
-const PAD_BOTTOM = 48;
+// on the phone the tools sit at the bottom, within the thumb's reach
+const PAD_TOP = isPhone() ? 14 : 72;
+const PAD_BOTTOM = isPhone() ? 90 : 48;
 const BAR_W = 376;
 const CARD_W = 408;
 
@@ -48,19 +50,20 @@ function bbox(rects: Rect[]) {
 }
 
 const marksKey = (sha: string) => `galpi:marks:${sha}`;
-function loadMarks(sha: string): Record<string, Facet> {
+export function loadMarks(sha: string): Record<string, Facet> {
   try {
     return JSON.parse(localStorage.getItem(marksKey(sha)) || "{}");
   } catch {
     return {};
   }
 }
+export const saveMarks = (sha: string, m: Record<string, Facet>) => localStorage.setItem(marksKey(sha), JSON.stringify(m));
 
 type FocusUnit = "section" | "paragraph";
-const NO_OBJECTS: PaperObjects = { figures: [], tables: [], equations: [] };
+export const NO_OBJECTS: PaperObjects = { figures: [], tables: [], equations: [] };
 
 /** A figure, table or equation, with the sentence nearest to it and the sentences that name it. */
-type Placed = { kind: ObjectKind; n: string; page: number; rect: [number, number, number, number]; near: string | null; mentions: string[] };
+export type Placed = { kind: ObjectKind; n: string; page: number; rect: [number, number, number, number]; near: string | null; mentions: string[] };
 
 const NAMED: Record<ObjectKind, RegExp> = {
   figure: /\bFig(?:ure)?s?\.?\s*(\d{1,2})(?![0-9])/gi,
@@ -68,7 +71,7 @@ const NAMED: Record<ObjectKind, RegExp> = {
   equation: /\b(?:Eqs?|Eqns?|Equations?)\.?\s*\(?(\d{1,3}[a-z]?)\)?/gi,
 };
 
-function placeObjects(idx: PaperIndex, objs: PaperObjects): Placed[] {
+export function placeObjects(idx: PaperIndex, objs: PaperObjects): Placed[] {
   const all: Omit<Placed, "near" | "mentions">[] = [
     ...objs.figures.map((o) => ({ kind: "figure" as const, n: o.n, page: o.page, rect: o.rect })),
     ...objs.tables.map((o) => ({ kind: "table" as const, n: o.n, page: o.page, rect: o.rect })),
@@ -143,6 +146,8 @@ export function Desk(props: {
   /** on the phone: a way back to the library, and a button that brings up the assistant */
   onBack?: () => void;
   onAssistant?: () => void;
+  /** on the phone: switch to the text in one large column */
+  onBigText?: () => void;
 }) {
   const { sha, idx, analysis, facetsOn, readingSid, currentSection, cites, pickMode } = props;
   const pages = idx.map.pages;
@@ -168,55 +173,10 @@ export function Desk(props: {
   const [findAt, setFindAt] = useState(-1);
   const [sel, setSel] = useState<string[]>([]);
   // notes on the page: the open one is a card, the rest sit folded as a chip beside their sentences
-  const [notes, setNotes] = useState<Note[]>([]);
+  const { notes, changeNotes, askInObject, askInNote, makeNote } = useNotes(sha);
   const [openNote, setOpenNote] = useState<string | null>(null);
   const [dropAsk, setDropAsk] = useState(false);
-  const [more, setMore] = useState("");
-  const notesLoaded = useRef<string | null>(null);
-  const noteTimer = useRef<number | undefined>(undefined);
-  const notePending = useRef<(() => void) | null>(null);
-  useEffect(() => {
-    let dead = false;
-    notesLoaded.current = null;
-    setNotes([]);
-    setOpenNote(null);
-    api.notes(sha).then(
-      (ns) => {
-        if (dead) return;
-        setNotes(ns.map((n) => ({ ...n, thread: n.thread ?? [] })));
-        notesLoaded.current = sha;
-      },
-      () => {
-        if (!dead) notesLoaded.current = sha;
-      },
-    );
-    return () => {
-      dead = true;
-      // a change still waiting to be kept goes out now, before another paper takes over
-      window.clearTimeout(noteTimer.current);
-      notePending.current?.();
-      notePending.current = null;
-    };
-  }, [sha]);
-  /** change the notes and keep them, a moment later, with the paper */
-  const changeNotes = useCallback(
-    (f: (ns: Note[]) => Note[]) => {
-      setNotes((ns) => {
-        const next = f(ns);
-        if (notesLoaded.current === sha) {
-          const keep = () => {
-            notePending.current = null;
-            api.saveNotes(sha, next.map(({ error: _e, ...n }) => ({ ...n, thread: n.thread.filter((t) => t.a) }))).catch(() => {});
-          };
-          notePending.current = keep;
-          window.clearTimeout(noteTimer.current);
-          noteTimer.current = window.setTimeout(keep, 500);
-        }
-        return next;
-      });
-    },
-    [sha],
-  );
+  useEffect(() => setOpenNote(null), [sha]);
   const note = openNote ? notes.find((n) => n.id === openNote) ?? null : null;
   const [term, setTerm] = useState<{ i: number; text?: string } | null>(null);
   const [refData, setRefData] = useState<{ markers: CitationMarker[]; entries: Map<number, RefEntry> } | null>(null);
@@ -449,10 +409,12 @@ export function Desk(props: {
     window.clearTimeout(saveTimer.current);
     onReadingRef.current(id);
   };
+  const hideBar = useHideBar();
   const onScroll = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
     const top = el.scrollTop;
+    hideBar.track(el);
     const bottom = top + el.clientHeight;
     const vis = new Set<number>();
     pages.forEach(([, h], i) => {
@@ -505,7 +467,7 @@ export function Desk(props: {
       window.clearTimeout(saveTimer.current);
       saveTimer.current = window.setTimeout(() => onReadingRef.current(pick.id), 250);
     }
-  }, [pages, offsets, s, pageAt, idx, readingSid]);
+  }, [pages, offsets, s, pageAt, idx, readingSid]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     onScroll();
   }, [offsets, onScroll]);
@@ -642,7 +604,10 @@ export function Desk(props: {
     const hit = hitTest(idx, page, (e.clientX - box.left) / s, (e.clientY - box.top) / s);
     setTerm(null);
     setRefPop(null);
-    if (!hit) return clearSel();
+    if (!hit) {
+      if (!sel.length && !openNote) hideBar.toggle();
+      return clearSel();
+    }
     if (pickMode) return props.onPickSentence(hit.id);
     // a click says "I am reading here": the ribbon and the current section move to this sentence
     pinReading(hit.id);
@@ -652,68 +617,11 @@ export function Desk(props: {
     setDropAsk(false);
   };
 
-  const runCard = async (kind: Note["kind"]) => {
-    const ids = sel;
-    if (!ids.length) return;
+  const runCard = (kind: "explain" | "translate") => {
+    if (!sel.length) return;
     setSel([]);
     setDropAsk(false);
-    // the same sentences asked the same way open the note they already have
-    const have = notes.find((n) => n.kind === kind && sameIds(n.ids, ids));
-    if (have) {
-      setOpenNote(have.id);
-      if (!have.error) return;
-    }
-    const id = have?.id ?? `n${Date.now().toString(36)}`;
-    if (!have) changeNotes((ns) => [...ns, { id, kind, ids, thread: [], at: Date.now() }]);
-    else changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, error: undefined } : n)));
-    setOpenNote(id);
-    setMore("");
-    try {
-      if (kind === "explain") {
-        const r = await api.explain(sha, ids);
-        changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, text: r.text } : n)));
-      } else {
-        const r = await api.translate(sha, ids);
-        changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, items: r.items } : n)));
-      }
-    } catch (e) {
-      changeNotes((ns) => ns.map((n) => (n.id === id ? { ...n, error: (e as Error).message } : n)));
-    }
-  };
-
-  /** ask about a figure, table or equation in its pop-up: the thread is kept as a note on that object */
-  const askInObject = async (kind: ObjectKind, n: string, question: string) => {
-    const q = question.trim();
-    if (!q) return;
-    const have = notes.find((x) => x.kind === kind && x.n === n);
-    const id = have?.id ?? `o${kind[0]}${n}-${Date.now().toString(36)}`;
-    const before = have?.thread.filter((t) => t.a) ?? [];
-    const at = have ? have.thread.length : 0;
-    changeNotes((ns) =>
-      have ? ns.map((x) => (x.id === id ? { ...x, thread: [...x.thread, { q }] } : x)) : [...ns, { id, kind, n, ids: [], thread: [{ q }], at: Date.now() }],
-    );
-    try {
-      const r = await api.objectAsk(sha, kind, n, before, q);
-      changeNotes((ns) => ns.map((x) => (x.id === id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, a: r.text } : t)) } : x)));
-    } catch (e) {
-      changeNotes((ns) => ns.map((x) => (x.id === id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, error: (e as Error).message } : t)) } : x)));
-    }
-  };
-
-  /** ask a question inside a note: the answer comes back into the note, not the side chat */
-  const askInNote = async (n: Note, question: string) => {
-    const q = question.trim();
-    if (!q) return;
-    setMore("");
-    const at = n.thread.length;
-    changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: [...x.thread, { q }] } : x)));
-    const base = n.kind !== "translate" ? n.text ?? "" : (n.items ?? []).map((x) => x.ko).join(" ");
-    try {
-      const r = await api.noteAsk(sha, n.ids, base, n.thread.filter((t) => t.a), q);
-      changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, a: r.text } : t)) } : x)));
-    } catch (e) {
-      changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: x.thread.map((t, i) => (i === at ? { q, error: (e as Error).message } : t)) } : x)));
-    }
+    makeNote(kind, sel, setOpenNote);
   };
 
   const setMark = (f: Facet) => {
@@ -724,7 +632,7 @@ export function Desk(props: {
         if (same) delete next[id];
         else next[id] = f;
       }
-      localStorage.setItem(marksKey(sha), JSON.stringify(next));
+      saveMarks(sha, next);
       return next;
     });
   };
@@ -759,8 +667,8 @@ export function Desk(props: {
     let dead = false;
     setObjs(NO_OBJECTS);
     setFigPop(null);
-    api.paperFigures(sha).then(
-      (r) => !dead && setObjs({ figures: r.figures ?? [], tables: r.tables ?? [], equations: r.equations ?? [] }),
+    paperObjects(sha).then(
+      (r) => !dead && setObjs(r),
       () => {},
     );
     return () => {
@@ -789,7 +697,7 @@ export function Desk(props: {
     const b = el.getBoundingClientRect();
     const v = scroller.current!.getBoundingClientRect();
     const below = v.bottom - b.bottom - 12;
-    const above = b.top - v.top - 72;
+    const above = b.top - v.top - PAD_TOP;
     const up = below < tall && above > below;
     return { up, room: Math.max(260, Math.min(560, up ? above : below)) };
   };
@@ -895,7 +803,6 @@ export function Desk(props: {
     const have = guideNote(g.id);
     const id = have?.id ?? `g${Date.now().toString(36)}`;
     if (!have) changeNotes((ns) => [...ns, { id, kind: "guide", ids: [g.id], text: g.text, thread: [], at: Date.now() }]);
-    setMore("");
     setDropAsk(false);
     setOpenNote(id);
   };
@@ -1203,7 +1110,6 @@ export function Desk(props: {
             setRefPop(null);
             setFigPop(null);
             setDropAsk(false);
-            setMore("");
             setOpenNote(n.id);
           }}
         >
@@ -1291,8 +1197,6 @@ export function Desk(props: {
     const top = Math.max(...lastRs.map((r) => r[4])) * s + 12;
     const title = NOTE_NAME[note.kind as "explain"];
     const n = note;
-    const waiting = n.thread.some((t) => !t.a && !t.error);
-    const cite = { ...popLinks, numbers: new Map<string, number>() };
     return (
       <Floating key={`note${n.id}`} kind="explain" className="pcard note-card" label={title} style={{ left, top }} k={popK}
         head={<>
@@ -1316,85 +1220,18 @@ export function Desk(props: {
           </div>
         </>}
       >
-        {dropAsk && (
-          <div className="note-drop" role="alertdialog" aria-label="메모 지우기">
-            <span>{n.thread.length ? "이 메모와 그 안의 질문을 모두 지울까요?" : "이 메모를 지울까요?"}</span>
-            <button
-              type="button"
-              className="act danger"
-              onClick={() => {
-                changeNotes((ns) => ns.filter((x) => x.id !== n.id));
-                setOpenNote(null);
-                setDropAsk(false);
-              }}
-            >
-              지우기
-            </button>
-            <button type="button" className="act" onClick={() => setDropAsk(false)}>
-              취소
-            </button>
-          </div>
-        )}
-        <div className="note-body">
-          {n.error ? (
-            <p className="text" style={{ color: "var(--warn)" }}>{n.error}</p>
-          ) : n.kind !== "translate" ? (
-            n.text ? (
-              <p className="text">
-                <Cited text={n.text} cite={cite} />
-              </p>
-            ) : <p className="text wait">풀어 쓰는 중이에요</p>
-          ) : n.items ? (
-            <p className="text">{n.items.map((x) => x.ko).join(" ")}</p>
-          ) : (
-            <p className="text wait">번역하는 중이에요</p>
-          )}
-          {n.thread.length > 0 && (
-            <ol className="note-thread" aria-label="이 메모에서 물은 것">
-              {n.thread.map((t, i) => (
-                <li key={i}>
-                  <p className="note-q">{t.q}</p>
-                  {t.a ? (
-                    <p className="note-a">
-                      <Cited text={t.a} cite={cite} />
-                    </p>
-                  ) : t.error ? (
-                    <p className="note-a err">
-                      {t.error}{" "}
-                      <button
-                        type="button"
-                        className="inline-link"
-                        onClick={() => {
-                          changeNotes((ns) => ns.map((x) => (x.id === n.id ? { ...x, thread: x.thread.filter((_, j) => j !== i) } : x)));
-                          askInNote({ ...n, thread: n.thread.filter((_, j) => j !== i) }, t.q);
-                        }}
-                      >
-                        다시 묻기
-                      </button>
-                    </p>
-                  ) : (
-                    <p className="note-a wait">답하는 중이에요</p>
-                  )}
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-        <div className="more">
-          <label htmlFor="more-q" className="sr-only">
-            이 문장에 대해 더 묻기
-          </label>
-          <input
-            id="more-q"
-            placeholder={n.thread.length ? "이어서 묻기" : "이 문장에 대해 더 묻기"}
-            value={more}
-            onChange={(e) => setMore(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && !waiting && askInNote(n, more)}
-          />
-          <button type="button" className="send" aria-label="보내기" disabled={!more.trim() || waiting} onClick={() => askInNote(n, more)}>
-            <Icon name="arrow_up" size={14} />
-          </button>
-        </div>
+        <NoteBody
+          note={n}
+          cite={popLinks}
+          dropAsk={dropAsk}
+          onDropAsk={setDropAsk}
+          onDrop={() => {
+            changeNotes((ns) => ns.filter((x) => x.id !== n.id));
+            setOpenNote(null);
+          }}
+          onChange={changeNotes}
+          onAsk={askInNote}
+        />
       </Floating>
     );
   };
@@ -1490,9 +1327,10 @@ export function Desk(props: {
           <kbd>Alt ←</kbd>
         </button>
       )}
-      <div className="dtool" role="toolbar" aria-label="보기 도구">
+      <div className={`dtool ${isPhone() && hideBar.hidden && !finding && !hlMenu && !trMenu && !focusMenu ? "away" : ""}`} role="toolbar" aria-label="보기 도구">
         {props.onBack && <IconButton icon="chevron_left" label="라이브러리로" onClick={props.onBack} />}
         <IconButton icon="panel_left" label={props.sidebarOpen ? "목차 접기" : "목차 펴기"} aria-expanded={props.sidebarOpen} onClick={props.onToggleSidebar} />
+        {props.onBigText && <IconButton icon="text_t" label="글자 크게 읽기" onClick={props.onBigText} />}
         {!isPhone() && (
           <>
             <span className="sep" aria-hidden="true" />

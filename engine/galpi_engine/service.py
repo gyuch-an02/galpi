@@ -984,7 +984,21 @@ class Service:
                 log.warning("tables and equations for %s failed: %s", sha[:12], e)
                 objs = {"tables": [], "equations": []}
             self.store.cache_put(okey, objs)
-        return {"figures": figs, "tables": objs["tables"], "equations": objs["equations"]}
+        # sentences with an equation in them, for reading in one large column
+        mkey = _key("objs", sha, ["flow"])
+        math = self.store.cache_get(mkey)
+        if math is None:
+            from . import objects
+
+            try:
+                math = await asyncio.get_running_loop().run_in_executor(
+                    None, objects.pieces, path or self.paper_path(sha), objs["equations"], figs + objs["tables"], self._map(sha).sentences
+                )
+            except Exception as e:  # noqa: BLE001  the sentence is then shown as printed
+                log.warning("sentences around equations for %s failed: %s", sha[:12], e)
+                math = {}
+            self.store.cache_put(mkey, math)
+        return {"figures": figs, "tables": objs["tables"], "equations": objs["equations"], "math": math}
 
     async def explain_table(self, sha: str, n: str, model: str = DEFAULT_MODEL) -> dict:
         """Claude looks at one table, with its caption and the sentences that cite it."""
