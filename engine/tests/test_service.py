@@ -7,7 +7,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from galpi_engine.brain import FakeBrain
 from galpi_engine.server import make_app
-from galpi_engine.service import Service, _clean_analysis
+from galpi_engine.service import REFS_VERSION, Service, _clean_analysis
 from galpi_engine.store import Store
 
 FIX = Path(__file__).parent / "fixtures" / "sample.pdf"
@@ -158,7 +158,7 @@ def test_resolve_and_add_ref(service, tmp_path, monkeypatch):
 
     sha = service.open_paper(str(FIX))["sha"]
     fake_refs = {"refs": [{"n": 1, "label": "1", "text": "A. Author. A great paper about testing. J. Tests 1, 1 (2020).", "ids": {}}], "markers": []}
-    service.store.cache_put(f"refs:{sha[:16]}:1", fake_refs)
+    service.store.cache_put(f"refs:{sha[:16]}:{REFS_VERSION}", fake_refs)
     sch = Scholar(service.store, tmp_path / "key.txt")
     calls = []
 

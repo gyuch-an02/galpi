@@ -21,7 +21,7 @@ from .refs import find_citations
 from .scholar import ScholarError
 from .store import MAP_VERSION, Store
 
-REFS_VERSION = 1  # bump when citation finding changes
+REFS_VERSION = 3  # bump when citation finding changes
 
 log = logging.getLogger("galpi.service")
 

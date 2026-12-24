@@ -2,7 +2,7 @@
 // cited sentences, terms, the picked sentence with its toolbar and card, translations, focus veil).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, isPhone } from "../engine";
-import { paperObjects, pdfBytes } from "../lib/offline";
+import { paperCitations, paperObjects, pdfBytes } from "../lib/offline";
 import { boxesOnPage, loadPdf, renderPage, type PDFDocumentProxy } from "../lib/pdf";
 import { FACET_CLASS, hitTest, isReadable, range, rectsOn, textOf, visibleHighlights, type Density, type PaperIndex } from "../paper";
 import type { Analysis, CitationMarker, Facet, GuideData, ObjectKind, PaperObjects, Rect, RefEntry, WholeTranslation } from "../types";
@@ -211,8 +211,7 @@ export function Desk(props: {
   // ---- citations in the text (found once per paper by the engine) --------------
   useEffect(() => {
     let dead = false;
-    api
-      .citations(sha)
+    paperCitations(sha)
       .then((r) => !dead && setRefData({ markers: r.markers, entries: new Map(r.refs.map((e) => [e.n, e])) }))
       .catch(() => {});
     return () => {

@@ -142,6 +142,8 @@ export interface CitationMarker {
   rects: number[][];
   refs: number[];
   sid: string | null;
+  /** where it stands in the sentence's text (engines from 0.1.33 on) */
+  span?: [number, number] | null;
 }
 
 /** A cited paper as Semantic Scholar knows it. */

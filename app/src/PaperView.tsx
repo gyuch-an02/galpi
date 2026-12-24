@@ -396,6 +396,7 @@ export function PaperView(props: {
           guide={guide}
           onBack={props.onBack}
           onAssistant={() => setSheet(true)}
+          onOpenPaper={props.onOpenPaper}
           onPages={(sid) => showBig(false, sid)}
         />
       ) : (

@@ -2,7 +2,7 @@
 // opened (map, analysis, reading place) and that paper's PDF. Reading places made offline wait in a
 // queue and go to the PC when it answers again.
 import { api, isPhone } from "../engine";
-import type { LibraryPaper, Folder, OpenedPaper, PaperObjects, TodaySummary } from "../types";
+import type { CitationMarker, RefEntry, LibraryPaper, Folder, OpenedPaper, PaperObjects, TodaySummary } from "../types";
 
 const DB = "galpi-phone";
 const STORE = "kv";
@@ -81,6 +81,19 @@ export async function paperObjects(sha: string): Promise<PaperObjects> {
   }
 }
 
+/** The reference list and where the text cites it, kept on the phone with the paper. */
+export async function paperCitations(sha: string): Promise<{ refs: RefEntry[]; markers: CitationMarker[] }> {
+  try {
+    const r = await api.citations(sha);
+    if (isPhone()) kv.set(`cites:${sha}`, r);
+    return r;
+  } catch (e) {
+    const kept = isPhone() ? await kv.get<{ refs: RefEntry[]; markers: CitationMarker[] }>(`cites:${sha}`) : undefined;
+    if (kept) return kept;
+    throw e;
+  }
+}
+
 /** How much the kept papers take on the phone, in bytes. */
 export async function keptSize(): Promise<number> {
   let n = 0;
@@ -93,7 +106,7 @@ export async function keptSize(): Promise<number> {
 }
 
 export async function forgetKept(): Promise<void> {
-  for (const k of (await kv.keys()).map(String)) if (/^(pdf|paper|objs|tr):/.test(k)) await kv.del(k);
+  for (const k of (await kv.keys()).map(String)) if (/^(pdf|paper|objs|tr|cites):/.test(k)) await kv.del(k);
 }
 
 // ---- reading places made while the PC was away -----------------------------------------------

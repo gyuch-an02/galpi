@@ -55,6 +55,7 @@ class Marker:
     rects: list[list[float]]
     refs: list[int]
     sid: str | None = None
+    span: list[int] | None = None  # where it stands in the sentence's text
 
 
 @dataclass
@@ -344,6 +345,68 @@ def _group(page: pymupdf.Page, raw: list[tuple[list[float], Entry]], entries: li
     return out
 
 
+def _printed(chars, r) -> str:
+    """The letters whose middle is inside a rectangle, in reading order along the line."""
+    x0, y0, x1, y1 = r
+    got = [c for c in chars if x0 <= (c[0] + c[2]) / 2 <= x1 and y0 - 1 <= (c[1] + c[3]) / 2 <= y1 + 1]
+    return "".join(c[4] for c in sorted(got, key=lambda c: c[0]))
+
+
+def _place(doc, markers: list[Marker], sentences) -> None:
+    """Find each marker in the text of its sentence, for the views that show words instead of pages."""
+    by_id = {s.id: s for s in sentences}
+    chars: dict[int, list] = {}
+    letters = lambda t: "".join(c for c in t if c.isalnum())  # noqa: E731
+    cursor: dict[str, int] = {}
+
+    def order(m: Marker):
+        r = m.rects[0]
+        cx, cy = (r[1] + r[3]) / 2, (r[2] + r[4]) / 2
+        rects = by_id[m.sid].rects
+        return next((i for i, q in enumerate(rects) if q[0] == m.page and q[1] - 1 <= cx <= q[3] + 1 and q[2] - 1 <= cy <= q[4] + 1), 0), cx
+
+    for m in sorted((m for m in markers if m.sid), key=lambda m: (m.sid, order(m))):
+        text = by_id[m.sid].text
+        at = [i for i, c in enumerate(text) if c.isalnum()]
+        flat = "".join(text[i] for i in at)
+        page = chars.setdefault(m.page, []) or chars.__setitem__(m.page, _page_chars(doc[m.page])) or chars[m.page]
+        key = letters("".join(_printed(page, r[1:]) for r in m.rects))
+        if not key:
+            continue
+        _, x0, y0, _, y1 = m.rects[0]
+        # the words just before it on the line tell it from the same number elsewhere in the sentence
+        mid = (y0 + y1) / 2
+        before = letters(_printed(page, (x0 - 70, mid - 4, x0 - 0.2, mid + 4)))
+        hit = -1
+        for cut in range(len(before) + 1):
+            lead = before[cut:]
+            if not lead and key.isdigit():
+                break
+            for start in (cursor.get(m.sid, 0), 0):
+                k = flat.find(lead + key, max(0, start - len(lead)))
+                if k >= 0:
+                    hit = k + len(lead)
+                    break
+            if hit >= 0:
+                break
+        if hit < 0 and key.isdigit():
+            # at the start of a line: only a number that stands in brackets or a list of numbers will do
+            for q in re.finditer(re.escape(key), flat):
+                a, b = at[q.start()], at[q.end() - 1] + 1
+                if q.start() >= cursor.get(m.sid, 0) and text[:a].rstrip()[-1:] in tuple("[(,;–-") and not text[b : b + 1].isalnum():
+                    hit = q.start()
+                    break
+        if hit < 0:
+            continue
+        cursor[m.sid] = hit + len(key)
+        a, b = at[hit], at[hit + len(key) - 1] + 1
+        if text[a - 1 : a] in ("[", "("):
+            a -= 1
+        if text[b : b + 1] in ("]", ")"):
+            b += 1
+        m.span = [a, b]
+
+
 def _text_markers(page: pymupdf.Page, by_label: dict[str, Entry]) -> list[tuple[list[float], Entry]]:
     """Without links: [12], [3, 5-7] and superscript numbers, for numbered lists only."""
     out = []
@@ -395,6 +458,7 @@ def find_citations(path: str, sentences=None) -> dict:
         linked = 0
         per_page: dict[int, list] = {}
         for p in doc:
+            chars = None
             for lk in p.get_links():
                 if lk.get("kind") not in (pymupdf.LINK_GOTO, pymupdf.LINK_NAMED):
                     continue
@@ -404,7 +468,17 @@ def find_citations(path: str, sentences=None) -> dict:
                 # links inside the reference list itself (back-references) are not citations
                 if p.number in ref_pages and any(r[0] == p.number and r[2] - 2 <= fr.y0 <= r[4] + 2 and r[1] - 2 <= fr.x0 <= r[3] + 2 for e in entries for r in e.rects):
                     continue
-                e = _target_entry(entries, by_label, lk, doc[lk["page"]].rect.height)
+                # the number that is printed says more than where the link lands, which can be beside the
+                # entry or in the next column
+                if chars is None:
+                    chars = _page_chars(p)
+                text = _printed(chars, fr)
+                if re.match(r"\W*(Appendix|Section|Sec\.|Fig|Table|Eq)", text):
+                    continue  # an appendix that starts on the last page of the list
+                printed = re.fullmatch(r"[\[(\s,]*(\d{1,3})[\])\s,]*", text) if by_label else None
+                if printed and printed.group(1) not in by_label:
+                    continue  # an entry that was not read: better nothing than its neighbour
+                e = by_label[printed.group(1)] if printed else _target_entry(entries, by_label, lk, doc[lk["page"]].rect.height)
                 if e:
                     per_page.setdefault(p.number, []).append(([round(fr.x0, 1), round(fr.y0, 1), round(fr.x1, 1), round(fr.y1, 1)], e))
                     linked += 1
@@ -426,6 +500,7 @@ def find_citations(path: str, sentences=None) -> dict:
                     if any(sr[0] == m.page and sr[1] - 1 <= cx <= sr[3] + 1 and sr[2] - 1 <= cy <= sr[4] + 1 for sr in s.rects):
                         m.sid = s.id
                         break
+            _place(doc, markers, sentences)
         refs = [dict(n=e.n, label=e.label, text=e.text, ids=e.ids(), page=e.page, rects=e.rects) for e in entries]
         return {"refs": refs, "markers": [asdict(m) for m in markers], "linked": linked > 0}
     finally:

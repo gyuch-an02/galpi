@@ -6985,6 +6985,7 @@ html.phone body {
   margin-left: auto;
 }
 .big-pop > .pcard,
+.big-pop > .ref-pop,
 .big-pop > .fig-pop {
   position: static !important;
   width: 100% !important;
@@ -7020,6 +7021,7 @@ html.phone body {
     transition: none;
   }
 }
+.big-pop > .ref-pop > .pop-grip,
 .big-pop > .fig-pop > .pop-grip {
   display: none;
 }
@@ -7087,4 +7089,27 @@ html.phone body {
   .big-share {
     display: none;
   }
+}
+
+/* a citation in the large text: the words stay in line, the finger gets more room than they take */
+.bc {
+  color: var(--accent-ink);
+  padding: 0.35em 0.2em;
+  margin: 0 -0.2em;
+  border-radius: 6px;
+  cursor: pointer;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.bc:active,
+.bc.on {
+  background: var(--accent-soft);
+}
+.big-pop .ref-pop .act,
+.big-pop .ref-pop .why-btn {
+  min-height: 44px;
+}
+.ref-fail .retry {
+  flex: none;
+  white-space: nowrap;
 }

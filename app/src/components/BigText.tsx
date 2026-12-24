@@ -5,17 +5,18 @@ import { useGuidePrefs } from "../lib/guideprefs";
 import { useHideBar } from "../lib/hidebar";
 import { buildFlow, plain, type Block, type Crop } from "../lib/flow";
 import { reducedMotion } from "../lib/motion";
-import { paperObjects, pdfBytes } from "../lib/offline";
+import { paperCitations, paperObjects, pdfBytes } from "../lib/offline";
 import { loadPdf, renderCrop, type PDFDocumentProxy } from "../lib/pdf";
 import { useTranslate, type Wanted } from "../lib/usetranslate";
 import { useNotes } from "../lib/usenotes";
 import { FACET_CLASS, textOf, visibleHighlights, type PaperIndex } from "../paper";
-import type { Analysis, Facet, GuideData, Note, ObjectKind, PaperObjects } from "../types";
+import type { Analysis, CitationMarker, Facet, GuideData, Note, ObjectKind, PaperObjects, RefEntry } from "../types";
 import { GMark, Icon, IconButton, PopTextButton, useDismiss } from "../ui";
 import { loadMarks, NO_OBJECTS, NOTE_NAME, placeObjects, saveMarks, type CiteMark } from "./Desk";
 import { FigPop, OBJECT_NAME } from "./FigPop";
 import { GuideSay, guideStops, useGuess, type GuideStop } from "./Guide";
 import { NoteBody } from "./NoteBody";
+import { RefPop } from "./RefPop";
 
 const SIZES = [16, 18, 20, 22, 25, 29];
 
@@ -38,6 +39,7 @@ export function BigText(props: {
   guide: GuideData | null;
   onBack?: () => void;
   onAssistant?: () => void;
+  onOpenPaper: (p: { sha: string; path?: string }) => void;
   /** back to the pages as printed, at a sentence */
   onPages: (sid: string | null) => void;
 }) {
@@ -53,6 +55,8 @@ export function BigText(props: {
   const [open, setOpen] = useState<string | null>(null);
   const [dropAsk, setDropAsk] = useState(false);
   const [obj, setObj] = useState<{ kind: ObjectKind; n: string } | null>(null);
+  const [cites, setCites] = useState<{ markers: CitationMarker[]; entries: Map<number, RefEntry> } | null>(null);
+  const [refOpen, setRef] = useState<CitationMarker | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [marks, setMarks] = useState<Record<string, Facet>>(() => loadMarks(sha));
   const [share, setShare] = useState(0);
@@ -75,6 +79,10 @@ export function BigText(props: {
     paperObjects(sha).then(
       (r) => !dead && setObjs(r),
       () => !dead && setObjs(NO_OBJECTS),
+    );
+    paperCitations(sha).then(
+      (r) => !dead && setCites({ markers: r.markers, entries: new Map(r.refs.map((e) => [e.n, e])) }),
+      () => {},
     );
     return () => {
       dead = true;
@@ -283,6 +291,7 @@ export function BigText(props: {
       onJump: (id: string) => {
         setOpen(null);
         setObj(null);
+        setRef(null);
         visit(id);
       },
     }),
@@ -377,7 +386,7 @@ chips.get(id)?.map((n) => (
     ids.map((id) => (
       <span key={id}>
         <span data-sid={id} className={`bs ${look.get(id) ?? ""}`}>
-          {plain(idx.byId.get(id)?.text ?? "")}
+          {cited(id, idx.byId.get(id)?.text ?? "")}
         </span>
         {chipsOf(id)}{" "}
       </span>
@@ -415,6 +424,62 @@ chips.get(id)?.map((n) => (
           ))}
       </div>
     );
+  };
+
+  // ---- citations: what the text cites opens from the text ------------------------------------------
+  const spots = useMemo(() => {
+    const m = new Map<string, Spot[]>();
+    for (const k of cites?.markers ?? []) if (k.sid && k.span) m.set(k.sid, [...(m.get(k.sid) ?? []), { at: k.span[0], to: k.span[1], marker: k }]);
+    for (const [id, list] of m) m.set(id, joinSpots(list, idx.byId.get(id)?.text ?? ""));
+    return m;
+  }, [cites, idx]);
+  /** a sentence's words (or a run of them, starting at `from`), with its citations to tap */
+  const cited = (id: string, raw: string, from = 0): React.ReactNode => {
+    const out: React.ReactNode[] = [];
+    let pos = 0;
+    for (const s of spots.get(id) ?? []) {
+      const [a, b] = [s.at - from, s.to - from];
+      if (a < pos || b > raw.length) continue;
+      const label = plain(raw.slice(a, b));
+      const show = () => {
+        setSel([]);
+        setOpen(null);
+        setObj(null);
+        setRef(s.marker);
+      };
+      out.push(
+        plain(raw.slice(pos, a)),
+        <span
+          key={a}
+          role="button"
+          tabIndex={0}
+          className={`bc ${refOpen === s.marker ? "on" : ""}`}
+          aria-label={`참고문헌 ${label} 보기`}
+          onClick={(e) => {
+            if (props.pickMode) return;
+            e.stopPropagation();
+            show();
+          }}
+          onKeyDown={(e) => e.key === "Enter" && show()}
+        >
+          {label}
+        </span>,
+      );
+      pos = b;
+    }
+    out.push(plain(raw.slice(pos)));
+    return out;
+  };
+  /** a sentence cut around its equations: each run of words is found again in the whole */
+  const runs = (id: string, parts: ["text" | "eq", string][]) => {
+    const whole = idx.byId.get(id)?.text ?? "";
+    let from = 0;
+    return parts.map(([kind, v]) => {
+      if (kind !== "text") return -1;
+      const k = whole.indexOf(v, from);
+      if (k >= 0) from = k + v.length;
+      return k;
+    });
   };
 
   const gButton = (kind: ObjectKind, n: string) => (
@@ -464,7 +529,8 @@ chips.get(id)?.map((n) => (
             {koButton(b.key)}
           </div>
         );
-      case "mixed":
+      case "mixed": {
+        const starts = runs(b.id, b.parts);
         return b.parts.map(([kind, v], i) => {
           const o = kind === "eq" ? b.eqs.find((e) => e.n === v) : undefined;
           return o ? (
@@ -475,7 +541,7 @@ chips.get(id)?.map((n) => (
           ) : (
             <p key={i}>
               <span data-sid={b.id} className={`bs ${look.get(b.id) ?? ""}`}>
-                {plain(v)}
+                {starts[i] >= 0 ? cited(b.id, v, starts[i]) : plain(v)}
               </span>
               {!b.parts.slice(i + 1).some((x) => x[0] === "text") && (
                 <>
@@ -485,6 +551,7 @@ chips.get(id)?.map((n) => (
             </p>
           );
         });
+      }
       case "object":
         return (
           <figure className={`big-obj ${b.obj.kind}`}>
@@ -493,14 +560,17 @@ chips.get(id)?.map((n) => (
               {gButton(b.obj.kind, b.obj.n)}
             </div>
             {b.caption.length > 0 && <figcaption>
-                {plain(textOf(idx, b.caption))} {koButton(b.key)}
+                {b.caption.map((id) => (
+                  <span key={id}>{cited(id, idx.byId.get(id)?.text ?? "")} </span>
+                ))}
+                {koButton(b.key)}
               </figcaption>}
           </figure>
         );
     }
   };
 
-  const busy = sel.length > 0 || !!note || !!obj;
+  const busy = sel.length > 0 || !!note || !!obj || !!refOpen;
   return (
     <main className="desk big" aria-label="논문">
       {props.overlay}
@@ -635,6 +705,22 @@ chips.get(id)?.map((n) => (
         </NoteSheet>
       )}
 
+      {refOpen && cites && (
+        <div className="big-pop">
+          <RefPop
+            key={refOpen.rects[0].join()}
+            sha={sha}
+            marker={refOpen}
+            entries={cites.entries}
+            left={0}
+            k={1}
+            onClose={() => setRef(null)}
+            onOpenPaper={props.onOpenPaper}
+            cite={cite}
+          />
+        </div>
+      )}
+
       {obj && (
         <div className="big-pop">
           <FigPop
@@ -657,6 +743,23 @@ chips.get(id)?.map((n) => (
       )}
     </main>
   );
+}
+
+type Spot = { at: number; to: number; marker: CitationMarker };
+
+/** Citations that lines or links cut in pieces, like "(Peters" + "et al., 2018a)", as one to tap. */
+function joinSpots(list: Spot[], text: string): Spot[] {
+  const out: Spot[] = [];
+  for (const s of [...list].sort((a, b) => a.at - b.at)) {
+    const last = out[out.length - 1];
+    if (last && s.at < last.to) continue;
+    const gap = last ? text.slice(last.to, s.at) : "";
+    if (last && gap.length < 4 && /^[\s,;.\-–]*$/.test(gap)) {
+      const refs = [...new Set([...last.marker.refs, ...s.marker.refs])];
+      out[out.length - 1] = { at: last.at, to: s.to, marker: { ...last.marker, refs, rects: [...last.marker.rects, ...s.marker.rects] } };
+    } else out.push(s);
+  }
+  return out;
 }
 
 /** A note comes up from the bottom, over the lower part of the text. */

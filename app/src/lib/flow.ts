@@ -91,8 +91,17 @@ function withoutCaption(idx: PaperIndex, o: Placed, caption: string[]): Box {
   if (o.kind === "figure")
     for (const r of rectsOn(o.near ? idx.byId.get(o.near)?.rects ?? [] : [], o.page)) {
       if (Math.min(r[3], x1) <= Math.max(r[1], x0)) continue;
-      x0 = Math.min(x0, Math.max(r[1], o.rect[0] - 40));
-      x1 = Math.max(x1, Math.min(r[3], o.rect[2] + 40));
+      let left = Math.max(r[1], o.rect[0] - 40);
+      let right = Math.min(r[3], o.rect[2] + 40);
+      // but not into lines of text that run beside it
+      for (const x of idx.byPage[o.page] ?? [])
+        for (const q of rectsOn(x.rects, o.page)) {
+          if (q[3] - q[1] < 60 || q[4] < o.rect[1] || q[2] > o.rect[3]) continue;
+          if (q[3] <= o.rect[0] + 4) left = Math.max(left, Math.min(q[3] + 2, o.rect[0]));
+          else if (q[1] >= o.rect[2] - 4) right = Math.min(right, Math.max(q[1] - 2, o.rect[2]));
+        }
+      x0 = Math.min(x0, left);
+      x1 = Math.max(x1, right);
     }
   return y1 - y0 > 12 ? [x0, y0, x1, y1] : o.rect;
 }

@@ -142,8 +142,14 @@ export function SignInPanel(props: { auth: AuthStatus | null; onRefresh: () => P
     );
   }
   const failed = !!error || sign?.state === "failed";
+  const unread = !failed && auth.reason?.startsWith("status failed") ? auth.reason.replace(/^status failed:\s*/, "") : null;
   return (
     <div className="si">
+      {unread !== null && (
+        <p className="si-line" role="alert" style={{ color: "var(--warn)" }}>
+          Claude Code의 로그인 상태를 읽지 못했어요. 이미 로그인했다면 갈피를 다시 켜 보고, 그래도 같으면 이 내용을 알려 주세요: {unread}
+        </p>
+      )}
       {!props.compact && (
         <p className="si-line">로그인은 Anthropic의 로그인 페이지에서 해요. 갈피는 비밀번호나 토큰을 받지도, 저장하지도 않아요. 질문과 요약은 내 Claude 구독 한도 안에서 처리돼요.</p>
       )}
