@@ -79,6 +79,11 @@ def npm_shim_only() -> bool:
     return os.name == "nt" and find_cli() is None and bool(shutil.which("claude"))
 
 
+# Claude Code writes UTF-8 whatever Windows' own code page is. Read by the code page (cp949 on a
+# Korean PC), a Korean name in what it says, such as the user's folder, cannot be decoded.
+UTF8 = {"text": True, "encoding": "utf-8", "errors": "replace"}
+
+
 def _no_window() -> dict:
     if os.name == "nt":
         return {"creationflags": 0x08000000}  # CREATE_NO_WINDOW
@@ -185,12 +190,13 @@ class ClaudeBrain:
         if not cli:
             return {"cli": None, "loggedIn": False, "reason": "npm_only" if npm_shim_only() else "missing_cli"}
         try:
-            out = subprocess.run([cli, "auth", "status", "--json"], capture_output=True, text=True, timeout=20, **_no_window())
+            out = subprocess.run([cli, "auth", "status", "--json"], capture_output=True, timeout=20, **UTF8, **_no_window())
             raw = out.stdout or ""
             # Claude Code may print a notice around the JSON (an update, a warning); read the object itself.
             a, b = raw.find("{"), raw.rfind("}")
             data = json.loads(raw[a : b + 1]) if 0 <= a < b else {}
         except Exception as e:  # noqa: BLE001
+            log.warning("claude auth status could not be read: %s", e)
             return {"cli": cli, "loggedIn": False, "reason": f"status failed: {e}", "signin": self.signin.state()}
         logged = bool(data.get("loggedIn"))
         if logged and self.signin.proc and not self.signin.console:
@@ -222,7 +228,7 @@ class ClaudeBrain:
         if not cli:
             raise BrainError("Claude Code가 설치되어 있지 않아요.", "missing_cli")
         self.signin.cancel()
-        out = subprocess.run([cli, "auth", "logout"], capture_output=True, text=True, timeout=30, **_no_window())
+        out = subprocess.run([cli, "auth", "logout"], capture_output=True, timeout=30, **UTF8, **_no_window())
         if out.returncode != 0:
             raise BrainError("로그아웃하지 못했어요. 잠시 뒤 다시 시도해 주세요.")
         return {"loggedOut": True}

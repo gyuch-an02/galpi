@@ -44,7 +44,7 @@ def tailscale_ip() -> str | None:
     """This PC's Tailscale IPv4 address, or None when Tailscale is not running."""
     for exe in ("tailscale", r"C:\Program Files\Tailscale\tailscale.exe"):
         try:
-            out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, timeout=6, **_no_window()).stdout
+            out = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True, errors="replace", timeout=6, **_no_window()).stdout
         except (OSError, subprocess.SubprocessError):
             continue
         for ip in out.split():

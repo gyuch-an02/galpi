@@ -91,3 +91,24 @@ def test_cancel_ends_the_waiting_sign_in(cli):
     s.cancel()
     assert wait_for(lambda: p.poll() is not None)
     assert s.state() == {"state": "idle"}
+
+
+@pytest.mark.parametrize("name", ["규찬", "김용락", "박민"])
+def test_a_korean_user_folder_does_not_hide_the_sign_in(cli, monkeypatch, tmp_path, name):
+    """`claude auth status` names the user's folder in UTF-8, while a Korean Windows reads by cp949."""
+    cli.write_text(
+        "#!/bin/sh\ncat <<'END'\n"
+        '{"loggedIn": true, "authMethod": "claude.ai", "orgName": "안규찬의 조직", "configDirectory": "C:\\\\Users\\\\%s\\\\.claude"}' % name
+        + "\nEND\n",
+        encoding="utf-8",
+    )
+    real = brain.subprocess.run
+
+    def korean_windows(*a, **kw):
+        if kw.get("text"):
+            kw["encoding"] = kw.get("encoding") or "cp949"
+        return real(*a, **kw)
+
+    monkeypatch.setattr(brain.subprocess, "run", korean_windows)
+    s = brain.ClaudeBrain(tmp_path / "w").status()
+    assert s["loggedIn"] and s["account"]["orgName"] == "안규찬의 조직", s
